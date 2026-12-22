@@ -159,17 +159,96 @@ XPATH_TEMPLATE_LIBRARY = [
         "xpath": "//*[contains(@class,'loading') or contains(@class,'spinner') or contains(@aria-busy,'true')]",
         "description": "로딩 상태 표시 요소",
     },
-    # payment
+    # payment (찾기 전용, 클릭·결제 자동화 금지)
     {
         "name": "결제 수단 라디오",
         "category": "payment",
         "xpath": "//input[@type='radio' and (contains(@name,'pay') or contains(@id,'pay'))]",
-        "description": "결제수단 선택 라디오",
+        "description": "결제수단 선택 라디오 (찾기용)",
     },
     {
-        "name": "결제 진행 버튼",
+        "name": "결제 진행 버튼 (찾기 전용)",
         "category": "payment",
-        "xpath": "//button[contains(.,'결제') or contains(.,'Pay')]",
-        "description": "최종 결제/결제하기 버튼",
+        "xpath": "//*[self::button or self::a][contains(normalize-space(),'결제')][not(contains(@class,'btn_o_menu'))]",
+        "description": "결제 문구 찾기 전용, 메뉴 탭 제외, 클릭·결제 금지",
+    },
+    # 실측 기반 (multi-ticket-main 2026-12 덤프·카탈로그)
+    {
+        "name": "NOL 활성 날짜 타일",
+        "category": "booking",
+        "xpath": "//button[contains(@class,'react-calendar__tile') and not(@disabled) and .//abbr[@aria-label]]",
+        "description": "NOL 상품 달력 활성일, abbr aria-label full-date 확인용",
+    },
+    {
+        "name": "NOL 회차 버튼",
+        "category": "booking",
+        "xpath": "//button[.//time[@datetime]]",
+        "description": "NOL 회차, time datetime과 data-is-selected 확인용",
+    },
+    {
+        "name": "NOL SVG 좌석 블록",
+        "category": "seat",
+        "xpath": "//*[local-name()='g'][starts-with(@id,'seat_block_')]",
+        "description": "NOL 좌석 블록, 해시 접미사 무시",
+    },
+    {
+        "name": "NOL 가용 좌석 circle",
+        "category": "seat",
+        "xpath": "//*[local-name()='circle'][contains(@class,'seatSvg') and not(contains(@class,'disabled'))]",
+        "description": "NOL 가용 좌석, 불가 #edeff3 제외, 색 비의존",
+    },
+    {
+        "name": "NOL 일정변경 날짜",
+        "category": "booking",
+        "xpath": "//button[contains(@class,'EntCalendar_dateButton') and not(@disabled)]",
+        "description": "NOL 일정변경 레이어 날짜, h3 연월 합성 필요",
+    },
+    {
+        "name": "Melon 날짜 항목",
+        "category": "booking",
+        "xpath": "//li[starts-with(@id,'dateSelect_')]",
+        "description": "Melon 날짜, 활성 li.on과 calendar_SelectId 폴백 확인용",
+    },
+    {
+        "name": "Melon 가용 좌석 rect 후보",
+        "category": "seat",
+        "xpath": "//*[local-name()='rect'][not(@fill='#DDDDDD') and not(@fill='none')]",
+        "description": "Melon SVG 좌석 후보, 배경 none 제외, 선택은 stroke 확인",
+    },
+    {
+        "name": "Melon 수량 select",
+        "category": "booking",
+        "xpath": "//select[starts-with(@id,'volume_')]",
+        "description": "Melon 등급별 수량, DP 코드 달라도 첫 항목 폴백",
+    },
+    {
+        "name": "YES24 팝업 날짜",
+        "category": "booking",
+        "xpath": "//*[@id='calendar']//td[contains(@class,'term') or contains(@class,'select')]//a[contains(@onclick,'fdc_CalDateClick')]",
+        "description": "YES24 팝업 날짜, 공연 없음 td 제외, full-date 매칭",
+    },
+    {
+        "name": "YES24 가용 좌석",
+        "category": "seat",
+        "xpath": "//*[@id='divSeatArray']//div[@name='tk' and @title and @grade and not(contains(@class,'s13'))]",
+        "description": "YES24 HTML 좌석 가용, s13 title 보유 주의",
+    },
+    {
+        "name": "YES24 개요 이미지맵 구역",
+        "category": "seat",
+        "xpath": "//map//area[contains(@href,'ChangeBlock')]",
+        "description": "YES24 다중 구역 개요, 구역 진입 후 div 로드",
+    },
+    {
+        "name": "Ticketlink 예매일",
+        "category": "booking",
+        "xpath": "//div[contains(@class,'product_reserve_date')]//div[contains(@class,'react-datepicker__day') and @aria-disabled='false']",
+        "description": "Ticketlink 예매 가능일, 상품 페이지까지만",
+    },
+    {
+        "name": "숨은 입력 제외",
+        "category": "common",
+        "xpath": "//input[not(@type='hidden')]",
+        "description": "hidden 입력 제외 패턴, 캡차·폼 찾기용 가드",
     },
 ]

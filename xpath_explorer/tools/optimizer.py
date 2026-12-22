@@ -30,18 +30,26 @@ class XPathOptimizer:
     """XPath 자동 최적화 및 대안 생성기"""
 
     def __init__(self):
-        # 안정성 점수 가중치
+        # 안정성 점수 가중치 (2026-12 실측 반영: 해시 클래스·숨은 입력·색상 가드)
         self.strategy_weights = {
             "id": 95,  # ID 기반 - 가장 안정적
             "data-attr": 90,  # data-* 속성 기반
+            "stable-attr": 88,  # aria/title/grade/role 등 안정 속성
             "name": 85,  # name 속성 기반
-            "class": 70,  # class 기반
-            "text": 65,  # 텍스트 기반
+            "class": 70,  # class 기반 (해시 접미사는 prefix만 사용)
+            "text": 65,  # 텍스트 기반 (normalize-space 우선)
             "ancestor": 60,  # 부모-자식 관계 기반
             "relative": 50,  # 상대 경로 기반
             "attributes": 45,  # 기타 속성 조합
             "index": 30,  # 인덱스 기반 - 가장 취약
         }
+
+    @staticmethod
+    def _class_prefix(class_name: str) -> str:
+        """해시 접미사 클래스(NOL SeatMap_seatSvg__xxx)면 prefix만 반환."""
+        if "__" in class_name:
+            return class_name.split("__", 1)[0]
+        return class_name
 
     def _escape_xpath_text(self, text: str) -> str:
         """
@@ -132,32 +140,54 @@ class XPathOptimizer:
                 )
             )
 
-        # 4. Class 기반
+        # 4. Class 기반 (해시 접미사는 prefix contains만, exact는 생략)
         if elem_class:
             classes = elem_class.split()
 
-            # 전체 class 일치
+            # 전체 class 일치 (해시/언더스코어 시작은 제외)
             if len(classes) == 1:
-                alternatives.append(
-                    XPathAlternative(
-                        xpath=f"//{tag}[{xpath_attr_equals('class', elem_class)}]",
-                        strategy="class",
-                        robustness_score=self.strategy_weights["class"],
-                        description="정확한 class 일치",
-                    )
-                )
-
-            # contains로 주요 class 매칭
-            for cls in classes[:3]:  # 처음 3개 클래스만
-                if len(cls) > 3 and not cls.startswith("_"):  # 의미 있는 클래스만
+                only = classes[0]
+                if "__" not in only and not only.startswith("_"):
                     alternatives.append(
                         XPathAlternative(
-                            xpath=f"//{tag}[{xpath_attr_contains('class', cls)}]",
+                            xpath=f"//{tag}[{xpath_attr_equals('class', elem_class)}]",
                             strategy="class",
-                            robustness_score=self.strategy_weights["class"] - 5,
-                            description=f"class 포함: {cls}",
+                            robustness_score=self.strategy_weights["class"],
+                            description="정확한 class 일치",
                         )
                     )
+
+            # contains로 주요 class 매칭 (해시는 prefix만)
+            for cls in classes[:3]:  # 처음 3개 클래스만
+                prefix = self._class_prefix(cls)
+                if len(prefix) > 3 and not prefix.startswith("_"):
+                    alternatives.append(
+                        XPathAlternative(
+                            xpath=f"//{tag}[{xpath_attr_contains('class', prefix)}]",
+                            strategy="class",
+                            robustness_score=self.strategy_weights["class"] - 5,
+                            description=f"class 포함: {prefix}",
+                        )
+                    )
+
+        # 4b. 안정 속성 기반 (data-*는 위 루프가 처리하므로 제외)
+        for stable_key in (
+            "aria-label",
+            "title",
+            "grade",
+            "role",
+            "placeholder",
+        ):
+            stable_value = attrs.get(stable_key, "")
+            if stable_value and is_valid_xpath_attr_name(stable_key):
+                alternatives.append(
+                    XPathAlternative(
+                        xpath=f"//{tag}[{xpath_attr_equals(stable_key, stable_value)}]",
+                        strategy="stable-attr",
+                        robustness_score=self.strategy_weights["stable-attr"],
+                        description=f"안정 속성 사용: {stable_key}",
+                    )
+                )
 
         # 5. 텍스트 기반
         if elem_text and len(elem_text.strip()) > 0:
@@ -194,6 +224,27 @@ class XPathOptimizer:
                     strategy="text",
                     robustness_score=self.strategy_weights["text"] - 3,
                     description="정규화된 텍스트 일치",
+                )
+            )
+
+            # 중첩 태그 대응: 자손 텍스트 포함
+            alternatives.append(
+                XPathAlternative(
+                    xpath=f"//{tag}[contains(normalize-space(.), {short_escaped})]",
+                    strategy="text",
+                    robustness_score=self.strategy_weights["text"] - 6,
+                    description=f"자손 포함 텍스트: {short_text}...",
+                )
+            )
+
+        # 5b. 숨은 입력 가드 (type=hidden은 찾기 대상에서 제외 안내)
+        if tag == "input" and str(attrs.get("type", "")).lower() == "hidden":
+            alternatives.append(
+                XPathAlternative(
+                    xpath=f"//{tag}[not(@type='hidden')]",
+                    strategy="attributes",
+                    robustness_score=self.strategy_weights["attributes"] - 20,
+                    description="숨은 입력 제외 가드 (captchaEncStr 등)",
                 )
             )
 

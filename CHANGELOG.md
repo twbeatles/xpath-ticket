@@ -1,5 +1,19 @@
 # Changelog
 
+## Unreleased
+
+`multi-ticket-main` 2026-12 실측 덤프·계약(`dom_dumps/2026-12-19`, `SITE_DOM_CATALOG`,
+`SITE_LIVE_VERIFICATION_20261219`)을 XPath 찾기 전용으로 반영했습니다. 자동 실행·예약·결제 기능은 건드리지 않았습니다.
+
+### 사용자 기능
+- 사이트 프리셋 4종을 실측 계약으로 교체했습니다(NOL react 달력·SVG 좌석·`EntCalendar` 날짜, Melon 예매 버튼·`dateSelect_`·`gd` 등급행·`volume_` 수량, YES24 팝업 날짜·`div[name='tk']` 가용 좌석·이미지맵, Ticketlink 상품 페이지 범위).
+- XPath 템플릿에 실측 패턴 13개를 추가하고 결제 템플릿을 찾기 전용으로 명시했습니다.
+- 옵티마이저가 해시 접미사 클래스 prefix 매칭, `aria`·`title`·`grade` 안정 속성, 숨은 입력 제외, 자손 텍스트 대응을 합니다.
+
+### 문서
+- 실측 근거·검증 수치·한계를 `docs/SITE_XPATH_CATALOG.md`에 정리했습니다.
+- `config/xpath_config_20251211.json`(미참조 구샘플)을 삭제하고 현행 프리셋에서 재생성한 `config/xpath_config_sample.json`으로 교체했습니다.
+
 ## v4.5 - 2026-10-10
 
 `PROJECT_AUDIT.md`(v4.4 기준) 후속 감사에서 확인한 항목을 반영한 릴리즈입니다.
