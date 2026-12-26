@@ -152,9 +152,10 @@ class ExplorerBrowserExportMixin:
                 selected_window_url=str(current_window.get("url", "") or ""),
             )
             self._show_toast(
-                f"DOM 번들 저장 완료: {fname} (문서 {summary['documents']}개, 실패 {summary['failed']}개)",
+                f"DOM 번들 저장 완료: {fname} (문서 {summary['documents']}개, 실패 {summary['failed']}개). "
+                "번들 속 원본 HTML은 직접 열지 마세요(페이지 스크립트가 실행될 수 있음)",
                 "success",
-                5000,
+                6000,
             )
         except Exception as e:
             logger.error(f"Selenium DOM 번들 저장 실패: {e}")

@@ -23,6 +23,10 @@ from xpath_explorer.workers.worker_shared import (
 logger = logging.getLogger("XPathExplorer")
 
 
+#: Maximum slice for one blocking wait_for_popup call. The worker polls the
+#: stop event between slices so Esc/cancel takes effect promptly.
+_POPUP_POLL_SLICE_SECONDS = 0.5
+
 #: Actions that always run against the Selenium browser. Playwright exposes no
 #: popup/window-switch API, so these steps require a live Selenium session.
 SELENIUM_ONLY_ACTIONS = frozenset(
@@ -261,15 +265,31 @@ class BatchScenarioWorker(QThread):
             wait_for_popup = getattr(self.browser, "wait_for_popup", None)
             if not callable(wait_for_popup):
                 return {"success": False, "msg": "wait_for_popup not supported"}
-            popup = wait_for_popup(timeout_seconds=timeout_seconds, title=title)
-            if isinstance(popup, dict):
-                return {
-                    "success": True,
-                    "msg": "popup detected",
-                    "window_handle": str(popup.get("handle", "") or ""),
-                    "window_title": str(popup.get("title", "") or ""),
-                    "window_url": str(popup.get("url", "") or ""),
-                }
+            # Blocking call ignores cancel for up to timeout_seconds, so
+            # slice the wait and poll the stop event between slices.
+            deadline = time.monotonic() + max(0.0, float(timeout_seconds))
+            while True:
+                if self._stop_event.is_set():
+                    return {
+                        "success": False,
+                        "msg": "취소되었습니다.",
+                        "error_type": "cancelled",
+                    }
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    break
+                popup = wait_for_popup(
+                    timeout_seconds=min(_POPUP_POLL_SLICE_SECONDS, remaining),
+                    title=title,
+                )
+                if isinstance(popup, dict):
+                    return {
+                        "success": True,
+                        "msg": "popup detected",
+                        "window_handle": str(popup.get("handle", "") or ""),
+                        "window_title": str(popup.get("title", "") or ""),
+                        "window_url": str(popup.get("url", "") or ""),
+                    }
             return {
                 "success": False,
                 "msg": str(

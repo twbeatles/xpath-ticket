@@ -371,3 +371,46 @@ README·CLAUDE·코드를 대조했다. v4.3 감사 때의 불일치(오버레�
 - 기능 정확성: Acceptable — 제보 3건 중 High 1건을 포함한 실행 경로 결함을 수정하고 회귀 테스트로 고정했다.
 - 안정성·데이터 무결성: Acceptable — 임시보관은 메모리 한정(재시작 시 소멸)이라 크래시 복구와는 별개다. 자동저장 스냅샷과 함께 동작한다.
 - 남은 공백: 시나리오 창/팝업 액션의 Selenium 전용 제약, DOM 번들 원본 HTML 직접 열기 주의 문구는 여전히 문서·코드 과제로 남는다.
+
+---
+
+## 11. 2026-12-26 2차 후속 (CI 실패 수정 + 타 범위 감사·개선)
+
+### CI 실패 수정 (Pyright 4건)
+
+- 원인: 직전 커밋의 에디터 임시보관 코드(`mixins/data/editor.py:121` `get_item.get_item` Optional 접근)와 신규 테스트 3곳의 `get_item()`(`XPathItem | None`) 전달.
+- 조치: `getattr` + `callable` 분기로 타입을 좁히고, 테스트에 `_require_item` 어서션을 두었다. 로컬 `python -m pyright -p .` 0 errors 확인.
+- 재발 방지: 푸시 전 로컬 Pyright를 CI와 동일 명령으로 실행한다(본 환경에 `pyright 1.1.414` 설치됨).
+
+### [ISSUE-201] 시나리오 `wait_for_popup` 대기 중 취소가 최대 60초 지연됨
+
+- 위치: `workers/scenario_worker.py::_run_window_action` → `browser.wait_for_popup(timeout)` 블로킹 호출(`selenium_windows.py:167-181`은 `time.sleep(0.05)` 폴링, 취소 신호 확인 없음).
+- 심각도 및 우선순위: Medium / 즉시.
+- 신뢰도: Confirmed — 코드 경로상 확정. 호출자는 시나리오 워커 1곳뿐임을 검색으로 확인.
+- 실제 영향: 팝업 대기(최대 60초) 중 Esc·취소 버튼이 끝날 때까지 먹히지 않는다. 데이터 영향은 없다.
+- 조치(적용): 워커 쪽에서 대기를 0.5초(`_POPUP_POLL_SLICE_SECONDS`) 단위로 쪼개 호출하고, 사이마다 `_stop_event`를 확인해 `error_type=cancelled`로 반환한다. 브라우저 API는 바꾸지 않았다. Playwright에 팝업 대기 API가 없어 Selenium 전용 유지 결정은 그대로 둔다(라우팅 신설보다 문서 명시가 안전하다고 판단).
+- 회귀 테스트: `tests/test_stability_fixes.py` — 취소 시 즉시(`<10초`) `cancelled` 반환, 팝업 발견 시 성공, 0초 타임아웃 즉시 실패.
+
+### [ISSUE-202] 원자적 쓰기 임시 파일명 스레드 미분리 (Gap 7 해소)
+
+- 위치: `core/paths.py::atomic_write_json`·`atomic_write_text` — tmp명이 `.{name}.{pid}.tmp` 고정이라 같은 프로세스·같은 파일 동시 저장이 같은 tmp를 쓴다.
+- 심각도 및 우선순위: Low / 구조 개선.
+- 신뢰도: Likely — 현재 호출자는 UI 스레드·통계 라이터로 직렬화되어 실제 경합은 미확인이나, 명명상 충돌이 확정적이다.
+- 조치(적용): tmp명에 `threading.get_ident()`를 추가했다. 기존 테스트의 `*.tmp`·`.*.tmp` 잔류 검사는 그대로 통과한다.
+- 회귀 테스트: 동일 파일 — 4개 스레드 × 25회 동시 저장 후 JSON 유효·잔류 tmp 0건 확인.
+
+### [ISSUE-203] DOM 번들 원본 HTML 직접 열기 주의 (Gap 10 해소)
+
+- 위치: 번들(`report.htm` + `manifest.json` + `documents/*.html`) 중 원본 HTML은 스크립트 포함 가능. 리포트는 이스케이프되나 문서는 원문이다.
+- 심각도 및 우선순위: Low / 문서·문구.
+- 조치(적용): Selenium·Playwright 번들 저장 완료 토스트와 `README.md` 번들 행에 주의 한 줄을 추가했다. 번들 형식(manifest)은 바꾸지 않았다.
+
+### [DOC-201] `AGENTS.md` 부재 (§6.1 유지로 결론)
+
+- 신설을 시도했으나 `.gitignore` 60-71행이 `AGENTS.md`·`CLAUDE.md`·`docs/claude.md` 등 에이전트 파일을 로컬 전용으로 제외한다. `CLAUDE.md`마저 untracked인 관례를 확인했으므로 시도본을 삭제하고 부재 유지로 결론낸다. 감사 §6.1의 "없음을 명시"가 현행 정보다.
+
+### 최종 평가(2026-12-26 2차)
+
+- 기능 정확성: Acceptable — 취소 반응성(Medium) 1건을 실행 경로상 확정·수정하고 회귀 테스트로 고정했다.
+- 안정성: Acceptable — 원자적 쓰기 tmp 분리는 경합 여지를 명명 단계에서 제거했다.
+- 남은 공백: Playwright 팝업/창 전환 API 신설(중규모 기능, 별도 작업으로 분리), 시나리오 클릭/입력 액션 부재(기존 Gap 2 유지).

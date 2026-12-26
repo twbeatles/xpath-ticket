@@ -75,10 +75,16 @@ def _item(name, xpath):
     return XPathItem(name=name, xpath=xpath, category="common", description=f"desc-{name}")
 
 
+def _require_item(host, name):
+    item = host.config.get_item(name)
+    assert item is not None
+    return item
+
+
 def test_editor_dirty_input_is_stashed_and_restored():
     host = _EditorHost([_item("alpha", "//a"), _item("beta", "//b")])
     host._editing_original_name = "alpha"
-    host._load_to_editor(host.config.get_item("alpha"))
+    host._load_to_editor(_require_item(host, "alpha"))
     # 저장하지 않고 XPath만 고친다.
     host.input_xpath.setPlainText("//a-edited")
 
@@ -87,7 +93,7 @@ def test_editor_dirty_input_is_stashed_and_restored():
     assert "alpha" in host._editor_drafts
 
     # 다른 항목으로 이동했다가 돌아오면 임시 보관분이 복원된다.
-    host._load_to_editor(host.config.get_item("beta"))
+    host._load_to_editor(_require_item(host, "beta"))
     assert host._restore_editor_draft("alpha") is True
     assert host.input_xpath.toPlainText() == "//a-edited"
 
@@ -99,7 +105,7 @@ def test_editor_dirty_input_is_stashed_and_restored():
 def test_editor_clean_state_is_not_stashed():
     host = _EditorHost([_item("alpha", "//a")])
     host._editing_original_name = "alpha"
-    host._load_to_editor(host.config.get_item("alpha"))
+    host._load_to_editor(_require_item(host, "alpha"))
 
     assert host._is_editor_dirty() is False
     assert host._stash_editor_draft() is False

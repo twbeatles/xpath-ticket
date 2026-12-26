@@ -117,8 +117,9 @@ class ExplorerDataEditorMixin:
                     current["tags"].strip(),
                 ]
             )
-        get_item = getattr(self, "config", None)
-        loaded_item = get_item.get_item(original_name) if hasattr(get_item, "get_item") else None
+        config = getattr(self, "config", None)
+        get_item_fn = getattr(config, "get_item", None)
+        loaded_item = get_item_fn(original_name) if callable(get_item_fn) else None
         if loaded_item is None:
             return any(
                 [

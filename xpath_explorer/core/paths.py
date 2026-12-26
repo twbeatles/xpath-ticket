@@ -7,6 +7,7 @@ import json
 import os
 import shutil
 import tempfile
+import threading
 from pathlib import Path
 from typing import Any, Optional, Tuple
 
@@ -58,7 +59,8 @@ def atomic_write_json(
     """
     target = Path(path)
     target.parent.mkdir(parents=True, exist_ok=True)
-    tmp_path = target.with_name(f".{target.name}.{os.getpid()}.tmp")
+    tmp_name = f".{target.name}.{os.getpid()}.{threading.get_ident()}.tmp"
+    tmp_path = target.with_name(tmp_name)
     backup_path = target.with_suffix(f"{target.suffix}.bak")
 
     try:
@@ -90,7 +92,8 @@ def atomic_write_text(path: Path, text: str, *, encoding: str = "utf-8") -> None
     """
     target = Path(path)
     target.parent.mkdir(parents=True, exist_ok=True)
-    tmp_path = target.with_name(f".{target.name}.{os.getpid()}.tmp")
+    tmp_name = f".{target.name}.{os.getpid()}.{threading.get_ident()}.tmp"
+    tmp_path = target.with_name(tmp_name)
 
     try:
         with open(tmp_path, "w", encoding=encoding, newline="") as f:
