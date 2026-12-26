@@ -55,18 +55,42 @@ class ExplorerUIMenuMixin:
         # v4.0 편집 메뉴 (Undo/Redo)
         edit_menu = cast(QMenu, menubar.addMenu("편집(&E)"))
 
-        self.undo_action = QAction("↩️ 실행 취소", self)
+        self.undo_action = QAction("실행 취소", self)
         self.undo_action.setShortcut("Ctrl+Z")
         self.undo_action.setToolTip("실행 취소 (최대 50단계)")
         self.undo_action.triggered.connect(self._undo)
         self.undo_action.setEnabled(False)
         edit_menu.addAction(self.undo_action)
 
-        self.redo_action = QAction("↪️ 다시 실행", self)
+        self.redo_action = QAction("다시 실행", self)
         self.redo_action.setShortcut("Ctrl+Y")
         self.redo_action.triggered.connect(self._redo)
         self.redo_action.setEnabled(False)
         edit_menu.addAction(self.redo_action)
+
+        edit_menu.addSeparator()
+
+        new_item_action = QAction("새 항목 작성(&I)", self)
+        new_item_action.setShortcut("Ctrl+Shift+N")
+        new_item_action.triggered.connect(self._add_new_item)
+        edit_menu.addAction(new_item_action)
+
+        save_item_action = QAction("항목을 목록에 저장(&L)", self)
+        save_item_action.setShortcuts(["Ctrl+Return", "Ctrl+Enter"])
+        save_item_action.triggered.connect(self._save_item)
+        edit_menu.addAction(save_item_action)
+
+        edit_menu.addSeparator()
+
+        search_action = QAction("목록 검색(&F)", self)
+        search_action.setShortcut("Ctrl+F")
+        search_action.triggered.connect(lambda: self._focus_input(self.input_search))
+        edit_menu.addAction(search_action)
+
+        url_action = QAction("주소 입력(&D)", self)
+        url_action.setShortcut("Ctrl+L")
+        url_action.triggered.connect(lambda: self._focus_input(self.input_url))
+        edit_menu.addAction(url_action)
 
         # 도구 메뉴
         tools_menu = cast(QMenu, menubar.addMenu("도구(&T)"))
@@ -94,13 +118,13 @@ class ExplorerUIMenuMixin:
         load_cookies_act.triggered.connect(self._load_cookies)
         cookies_menu.addAction(load_cookies_act)
         clear_cookies_act = QAction("쿠키 삭제", self)
-        clear_cookies_act.triggered.connect(self._clear_cookies)
+        clear_cookies_act.triggered.connect(self._request_clear_cookies)
         cookies_menu.addAction(clear_cookies_act)
 
         tools_menu.addSeparator()
 
         # v3.3 배치 테스트
-        batch_menu = cast(QMenu, tools_menu.addMenu("📊 배치 테스트"))
+        batch_menu = cast(QMenu, tools_menu.addMenu("배치 테스트"))
         batch_all_action = QAction("전체 카테고리 테스트", self)
         batch_all_action.triggered.connect(lambda: self._batch_test())
         batch_menu.addAction(batch_all_action)
@@ -114,71 +138,71 @@ class ExplorerUIMenuMixin:
         batch_menu.addAction(batch_scenario_action)
 
         # v3.3 매크로 생성
-        macro_action = QAction("🔧 매크로 생성...", self)
+        macro_action = QAction("매크로 생성...", self)
         macro_action.triggered.connect(self._show_macro_generator)
         tools_menu.addAction(macro_action)
 
-        template_action = QAction("📚 XPath 템플릿 라이브러리...", self)
+        template_action = QAction("XPath 템플릿 라이브러리...", self)
         template_action.triggered.connect(self._show_xpath_template_library)
         tools_menu.addAction(template_action)
 
         # v3.3 네트워크 분석
-        network_action = QAction("🌐 네트워크 분석...", self)
+        network_action = QAction("네트워크 분석...", self)
         network_action.triggered.connect(self._show_network_analyzer)
         tools_menu.addAction(network_action)
 
         tools_menu.addSeparator()
 
         # v4.0 신규 도구
-        ai_action = QAction("🤖 AI XPath 추천...", self)
+        ai_action = QAction("AI XPath 추천...", self)
         ai_action.triggered.connect(self._show_ai_assistant)
         tools_menu.addAction(ai_action)
 
-        diff_action = QAction("🔍 Diff 분석 (변경 감지)...", self)
+        diff_action = QAction("Diff 분석 (변경 감지)...", self)
         diff_action.triggered.connect(self._show_diff_analyzer)
         tools_menu.addAction(diff_action)
 
-        dom_diff_action = QAction("🧾 DOM 비교 리포트", self)
+        dom_diff_action = QAction("DOM 비교 리포트", self)
         dom_diff_action.triggered.connect(self._export_dom_diff_report)
         tools_menu.addAction(dom_diff_action)
 
-        screenshot_action = QAction("📸 요소 스크린샷...", self)
+        screenshot_action = QAction("요소 스크린샷...", self)
         screenshot_action.triggered.connect(self._screenshot_current_element)
         tools_menu.addAction(screenshot_action)
 
         tools_menu.addSeparator()
 
         # v3.3 통계
-        stats_action = QAction("📈 통계 보기", self)
+        stats_action = QAction("통계 보기", self)
         stats_action.triggered.connect(self._show_statistics)
         tools_menu.addAction(stats_action)
 
-        validation_history_action = QAction("🕒 검증 히스토리 패널", self)
+        validation_history_action = QAction("검증 히스토리 패널", self)
         validation_history_action.triggered.connect(self._show_validation_history_panel)
         tools_menu.addAction(validation_history_action)
 
-        telemetry_action = QAction("🚨 오류 텔레메트리", self)
+        telemetry_action = QAction("오류 텔레메트리", self)
         telemetry_action.triggered.connect(self._show_error_telemetry)
         tools_menu.addAction(telemetry_action)
 
-        diagnostics_action = QAction("🧭 기능 진단 리포트 저장...", self)
+        diagnostics_action = QAction("기능 진단 리포트 저장...", self)
         diagnostics_action.triggered.connect(self._save_feature_diagnostics_report)
         tools_menu.addAction(diagnostics_action)
 
         # 보기 메뉴
         view_menu = cast(QMenu, menubar.addMenu("보기(&V)"))
 
-        inc_font = QAction("폰트 크기 증가", self)
-        inc_font.setShortcut("Ctrl++")
+        inc_font = QAction("글꼴 크기 증가", self)
+        inc_font.setShortcuts(["Ctrl++", "Ctrl+="])
         inc_font.triggered.connect(self._increase_font)
         view_menu.addAction(inc_font)
 
-        dec_font = QAction("폰트 크기 감소", self)
+        dec_font = QAction("글꼴 크기 감소", self)
         dec_font.setShortcut("Ctrl+-")
         dec_font.triggered.connect(self._decrease_font)
         view_menu.addAction(dec_font)
 
-        reset_font = QAction("폰트 크기 초기화", self)
+        reset_font = QAction("글꼴 크기 초기화", self)
         reset_font.setShortcut("Ctrl+0")
         reset_font.triggered.connect(self._reset_font)
         view_menu.addAction(reset_font)
@@ -193,3 +217,8 @@ class ExplorerUIMenuMixin:
         about_action = QAction("정보(&A)", self)
         about_action.triggered.connect(self._show_about)
         help_menu.addAction(about_action)
+
+    @staticmethod
+    def _focus_input(widget):
+        widget.setFocus()
+        widget.selectAll()

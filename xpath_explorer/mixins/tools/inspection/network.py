@@ -9,10 +9,15 @@ from xpath_explorer.qt_compat import (
     QLabel,
     QLineEdit,
     QMessageBox,
-    QPushButton,
     QTableWidget,
     QTableWidgetItem,
     QVBoxLayout,
+)
+from xpath_explorer.ui.components.helpers import (
+    dialog_footer,
+    make_button,
+    prepare_table,
+    set_tone,
 )
 
 
@@ -38,7 +43,7 @@ class NetworkInspectionMixin:
             return
 
         dialog = QDialog(self)
-        dialog.setWindowTitle("🌐 네트워크 분석")
+        dialog.setWindowTitle("네트워크 분석")
         dialog.resize(900, 600)
 
         layout = QVBoxLayout(dialog)
@@ -46,7 +51,7 @@ class NetworkInspectionMixin:
         # 상태 및 컨트롤
         ctrl_layout = QHBoxLayout()
 
-        lbl_status = QLabel("● 대기 중")
+        lbl_status = QLabel("대기 중")
         ctrl_layout.addWidget(lbl_status)
 
         input_url = QLineEdit()
@@ -54,8 +59,8 @@ class NetworkInspectionMixin:
         input_url.setText(self.config.url or "https://")
         ctrl_layout.addWidget(input_url, 2)
 
-        btn_start = QPushButton("🚀 캡처 시작")
-        btn_stop = QPushButton("⏹ 중지")
+        btn_start = make_button("캡처 시작", "play", "primary")
+        btn_stop = make_button("중지", "stop")
         btn_stop.setEnabled(False)
 
         ctrl_layout.addWidget(btn_start)
@@ -66,7 +71,8 @@ class NetworkInspectionMixin:
         # 결과 테이블
         table = QTableWidget()
         table.setColumnCount(5)
-        table.setHorizontalHeaderLabels(["Method", "Status", "Type", "Size", "URL"])
+        table.setHorizontalHeaderLabels(["메서드", "상태", "유형", "크기(B)", "URL"])
+        prepare_table(table)
         network_hh = table.horizontalHeader()
         if network_hh is not None:
             network_hh.setSectionResizeMode(4, QHeaderView.ResizeMode.Stretch)
@@ -76,33 +82,37 @@ class NetworkInspectionMixin:
         def start_capture():
             url = input_url.text().strip()
             if not url:
+                self._show_toast("분석할 URL을 입력하세요.", "warning")
+                input_url.setFocus()
                 return
 
-            lbl_status.setText("● 브라우저 시작 중...")
+            lbl_status.setText("브라우저 시작 중...")
+            set_tone(lbl_status, "muted")
+            lbl_status.repaint()
 
             if analyzer.start_browser(url, headless=False):
                 analyzer.start_capture()
-                lbl_status.setText("● 캡처 중... (페이지 조작 후 중지)")
-                lbl_status.setStyleSheet("color: #a6e3a1;")
+                lbl_status.setText("캡처 중... (페이지 조작 후 중지)")
+                set_tone(lbl_status, "success")
                 btn_start.setEnabled(False)
                 btn_stop.setEnabled(True)
             else:
                 last_error = getattr(analyzer, "last_error", "")
                 if last_error:
-                    lbl_status.setText(f"● 시작 실패: {last_error}")
+                    lbl_status.setText(f"시작 실패: {last_error}")
                     self._show_toast(
                         f"네트워크 분석기 시작 실패: {last_error}", "error"
                     )
                 else:
-                    lbl_status.setText("● 시작 실패")
-                lbl_status.setStyleSheet("color: #f38ba8;")
+                    lbl_status.setText("시작 실패")
+                set_tone(lbl_status, "error")
 
         def stop_capture():
             requests = analyzer.stop_capture()
             analyzer.close()
 
-            lbl_status.setText(f"● 완료 ({len(requests)}개 요청)")
-            lbl_status.setStyleSheet("color: #89b4fa;")
+            lbl_status.setText(f"완료 ({len(requests)}개 요청)")
+            set_tone(lbl_status, "info")
             btn_start.setEnabled(True)
             btn_stop.setEnabled(False)
 
@@ -115,18 +125,18 @@ class NetworkInspectionMixin:
                 table.setItem(row, 1, QTableWidgetItem(str(req.status)))
                 table.setItem(row, 2, QTableWidgetItem(req.resource_type))
                 table.setItem(row, 3, QTableWidgetItem(f"{req.response_size}"))
-                table.setItem(row, 4, QTableWidgetItem(req.url[:100]))
+                url_item = QTableWidgetItem(req.url[:100])
+                url_item.setToolTip(req.url)
+                table.setItem(row, 4, url_item)
 
         btn_start.clicked.connect(start_capture)
         btn_stop.clicked.connect(stop_capture)
 
-        # 닫기 시 정리
-        def on_close():
-            analyzer.close()
-            dialog.reject()
+        # 닫기 버튼, 창의 X, Esc 어느 쪽으로 닫아도 분석용 브라우저를 정리한다.
+        dialog.finished.connect(lambda _=None: analyzer.close())
 
-        btn_close = QPushButton("닫기")
-        btn_close.clicked.connect(on_close)
-        layout.addWidget(btn_close)
+        btn_close = make_button("닫기")
+        btn_close.clicked.connect(dialog.reject)
+        layout.addLayout(dialog_footer(btn_close))
 
         dialog.exec()

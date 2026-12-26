@@ -77,14 +77,12 @@ class ExplorerDataCookiesMixin:
             top_failures = ", ".join(
                 f"{label}({count})" for label, count in failures.most_common(3)
             )
-            summary = (
-                f"Cookie load complete: success {success_count}, failed {fail_count}"
-            )
+            summary = f"쿠키 불러오기 완료: 성공 {success_count}개, 실패 {fail_count}개"
             if top_failures:
-                summary += f" | Top failures: {top_failures}"
+                summary += f" (주요 실패: {top_failures})"
             self._show_toast(summary, "warning", 5000)
         else:
-            self._show_toast(f"Cookie load complete: {success_count}", "success")
+            self._show_toast(f"쿠키 {success_count}개를 불러왔습니다.", "success")
 
     def _load_cookies(self):
         """Load cookies from JSON and report success/failure counts.
@@ -99,14 +97,14 @@ class ExplorerDataCookiesMixin:
             if driver is None:
                 return
         fname, _ = QFileDialog.getOpenFileName(
-            self, "Open Cookies", "", "JSON Files (*.json)"
+            self, "쿠키 불러오기", "", "JSON 파일 (*.json)"
         )
         if fname:
             try:
                 with open(fname, "r", encoding="utf-8") as f:
                     cookies = json.load(f)
                 if not isinstance(cookies, list):
-                    self._show_toast("Invalid cookie file format.", "error")
+                    self._show_toast("쿠키 파일 형식이 올바르지 않습니다.", "error")
                     return
 
                 if kind == "selenium":
@@ -154,7 +152,24 @@ class ExplorerDataCookiesMixin:
                     except Exception:
                         pass
             except Exception as e:
-                self._show_toast(f"Failure: {e}", "error")
+                self._show_toast(f"쿠키 불러오기 실패: {e}", "error")
+
+    def _request_clear_cookies(self):
+        """메뉴에서 호출: 확인 후 쿠키를 삭제한다."""
+        _kind, engine = self._cookie_engine()
+        if engine is None:
+            self._show_toast("브라우저를 먼저 연결해주세요.", "warning")
+            return
+        reply = QMessageBox.question(
+            self,
+            "쿠키 삭제",
+            "연결된 브라우저의 쿠키를 모두 삭제할까요?\n"
+            "로그인이 풀릴 수 있으며 되돌릴 수 없습니다.",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No,
+        )
+        if reply == QMessageBox.StandardButton.Yes:
+            self._clear_cookies()
 
     def _clear_cookies(self):
         kind, engine = self._cookie_engine()

@@ -2,39 +2,33 @@
 # pyright: reportAttributeAccessIssue=false, reportCallIssue=false, reportArgumentType=false
 """XPath Explorer mixin module (auto-split from legacy main file)."""
 
-from PySide6.QtCore import Qt
-from PySide6.QtWidgets import QHBoxLayout, QLineEdit, QPushButton, QWidget
+from PySide6.QtWidgets import QHBoxLayout, QLineEdit
 
-from xpath_explorer.ui.widgets import CollapsibleBox
+from xpath_explorer.ui.components.helpers import make_button, make_icon_button
 
 
 class ExplorerUIUrlPanelMixin:
-    def _create_url_panel(self):
-        """URL 입력 패널 (Collapsible)"""
-        # 컨텐츠 위젯
-        content = QWidget()
-        layout = QHBoxLayout(content)
-        layout.setContentsMargins(10, 10, 10, 10)
-        layout.setSpacing(10)
+    def _create_url_panel(self) -> QHBoxLayout:
+        """페이지 이동 줄: 뒤로, 앞으로, 새로고침, 주소."""
+        layout = QHBoxLayout()
+        layout.setSpacing(4)
 
-        # 큰 URL 입력창
+        self.btn_back = make_icon_button("arrow-left", "뒤로가기")
+        self.btn_back.clicked.connect(self._browser_back)
+        self.btn_forward = make_icon_button("arrow-right", "앞으로가기")
+        self.btn_forward.clicked.connect(self._browser_forward)
+        self.btn_refresh_page = make_icon_button("refresh", "페이지 새로고침")
+        self.btn_refresh_page.clicked.connect(self._browser_refresh)
+        for button in (self.btn_back, self.btn_forward, self.btn_refresh_page):
+            layout.addWidget(button)
+
         self.input_url = QLineEdit()
-        self.input_url.setObjectName("url_input_large")
-        self.input_url.setPlaceholderText("https://...")
+        self.input_url.setPlaceholderText("이동할 주소 (https://...)")
+        self.input_url.setAccessibleName("주소")
         self.input_url.returnPressed.connect(self._navigate)
         layout.addWidget(self.input_url, 1)
 
-        # 큰 이동 버튼
-        self.btn_go = QPushButton("이동")
-        self.btn_go.setObjectName("primary")
-        self.btn_go.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.btn_go.setFixedSize(80, 42)
-        self.btn_go.setStyleSheet("font-size: 15px; font-weight: bold;")
+        self.btn_go = make_button("이동")
         self.btn_go.clicked.connect(self._navigate)
         layout.addWidget(self.btn_go)
-
-        # 접이식 박스 생성
-        self.url_collapsible = CollapsibleBox("🌐 URL 주소창", expanded=True)
-        self.url_collapsible.setContentLayout(layout)
-
-        return self.url_collapsible
+        return layout

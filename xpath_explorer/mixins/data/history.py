@@ -8,12 +8,16 @@ from typing import Any, Dict, List
 from xpath_explorer.qt_compat import (
     QAbstractItemView,
     QDialog,
-    QDialogButtonBox,
     QHeaderView,
     QMessageBox,
     QTableWidget,
     QTableWidgetItem,
     QVBoxLayout,
+)
+from xpath_explorer.ui.components.helpers import (
+    dialog_footer,
+    make_button,
+    prepare_table,
 )
 
 
@@ -34,8 +38,10 @@ class ExplorerDataHistoryMixin:
         table = QTableWidget()
         table.setColumnCount(4)
         table.setHorizontalHeaderLabels(["날짜", "태그", "XPath", "프레임"])
+        prepare_table(table)
         history_hh = table.horizontalHeader()
         if history_hh is not None:
+            history_hh.setSectionResizeMode(QHeaderView.ResizeMode.ResizeToContents)
             history_hh.setSectionResizeMode(2, QHeaderView.ResizeMode.Stretch)
 
         # 최신순 정렬
@@ -47,25 +53,22 @@ class ExplorerDataHistoryMixin:
             table.setItem(row, 2, QTableWidgetItem(row_data.get("xpath", "")))
             table.setItem(row, 3, QTableWidgetItem(row_data.get("frame", "main")))
 
-        table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
         table.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
         table.doubleClicked.connect(lambda: self._use_history_item(table, dialog))
 
         layout.addWidget(table)
 
-        btn_box = QDialogButtonBox(QDialogButtonBox.StandardButton.Close)
-        btn_use = btn_box.addButton("선택 사용", QDialogButtonBox.ButtonRole.AcceptRole)
-        btn_clear = btn_box.addButton(
-            "모두 지우기", QDialogButtonBox.ButtonRole.ResetRole
+        btn_use = make_button("편집기에 적용", role="primary")
+        btn_use.setEnabled(False)
+        btn_use.clicked.connect(lambda: self._use_history_item(table, dialog))
+        table.itemSelectionChanged.connect(
+            lambda: btn_use.setEnabled(bool(table.selectedItems()))
         )
-
-        btn_box.rejected.connect(dialog.reject)
-        if btn_use is not None:
-            btn_use.clicked.connect(lambda: self._use_history_item(table, dialog))
-        if btn_clear is not None:
-            btn_clear.clicked.connect(lambda: self._clear_history(dialog))
-
-        layout.addWidget(btn_box)
+        btn_clear = make_button("모두 지우기", "trash", "danger")
+        btn_clear.clicked.connect(lambda: self._clear_history(dialog))
+        btn_close = make_button("닫기")
+        btn_close.clicked.connect(dialog.reject)
+        layout.addLayout(dialog_footer(btn_close, btn_use, left=[btn_clear]))
         dialog.exec()
 
     def _add_to_history(self, xpath, css, tag, frame):
@@ -117,12 +120,17 @@ class ExplorerDataHistoryMixin:
         xpath = table.item(row, 2).text()
 
         self.input_xpath.setPlainText(xpath)
+        self.right_tabs.setCurrentIndex(0)
         self._show_toast("히스토리에서 불러왔습니다.", "success")
         dialog.accept()
 
     def _clear_history(self, dialog):
         if (
-            QMessageBox.question(dialog, "확인", "히스토리를 모두 삭제하시겠습니까?")
+            QMessageBox.question(
+                dialog,
+                "히스토리 삭제",
+                "히스토리를 모두 삭제할까요?\n되돌릴 수 없습니다.",
+            )
             == QMessageBox.StandardButton.Yes
         ):
             self._save_xpath_history_data([])

@@ -20,10 +20,10 @@ class ExplorerHistoryToolsMixin:
 
         if self.history_manager.can_undo():
             self.undo_action.setText(
-                f"↩️ 실행 취소 ({self.history_manager.get_undo_description()})"
+                f"실행 취소 ({self.history_manager.get_undo_description()})"
             )
         else:
-            self.undo_action.setText("↩️ 실행 취소")
+            self.undo_action.setText("실행 취소")
 
     def _undo(self):
         """실행 취소"""
@@ -113,12 +113,6 @@ class ExplorerHistoryToolsMixin:
             except Exception:
                 right_tab_index = 0
         self.settings.setValue("ui/right_tab_index", right_tab_index)
-
-        url_panel_expanded = True
-        url_collapsible = getattr(self, "url_collapsible", None)
-        if url_collapsible is not None:
-            url_panel_expanded = bool(getattr(url_collapsible, "_expanded", True))
-        self.settings.setValue("ui/url_panel_expanded", url_panel_expanded)
 
         preset_name = ""
         combo_preset = getattr(self, "combo_preset", None)

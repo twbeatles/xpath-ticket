@@ -34,7 +34,7 @@ class ExplorerBrowserPickerMixin:
         self._set_picker_action_enabled(True)
 
         self._show_toast(
-            "요소 선택 모드 시작: 브라우저에서 요소에 마우스를 올린 뒤 '현재 요소 고정' 버튼을 누르세요. (ESC: 취소)",
+            "요소 선택 모드 시작: 브라우저에서 요소에 마우스를 올린 뒤 '요소 고정' 버튼을 누르세요. (ESC: 취소)",
             "info",
             6000,
         )

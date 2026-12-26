@@ -30,25 +30,6 @@ class _FakeTabs:
         return self._count
 
 
-class _FakeToggleButton:
-    def __init__(self):
-        self.checked = True
-
-    def setChecked(self, value):
-        self.checked = bool(value)
-
-
-class _FakeCollapsible:
-    def __init__(self, expanded=True):
-        self._expanded = expanded
-        self.toggle_button = _FakeToggleButton()
-        self.toggled_values = []
-
-    def toggle(self, value):
-        self._expanded = bool(value)
-        self.toggled_values.append(bool(value))
-
-
 class _FakePreset:
     def __init__(self, text):
         self._text = text
@@ -139,7 +120,6 @@ class _ToolHost(ExplorerToolsMixin):
         self.settings = _FakeSettings()
         self._font_size = 19
         self.right_tabs = _FakeTabs(index=1, count=3)
-        self.url_collapsible = _FakeCollapsible(expanded=False)
         self.combo_preset = _FakePreset(_first_preset_name())
 
 
@@ -172,7 +152,6 @@ class _DataHost(ExplorerDataMixin):
         self.combo_preset = _FakePreset(self.config.name)
         self.input_url = _FakeInput()
         self.right_tabs = _FakeTabs(index=0, count=3)
-        self.url_collapsible = _FakeCollapsible(expanded=True)
         self._table_data_dirty = False
         self._filter_options_dirty = False
         self.restored_geometry = None
@@ -192,7 +171,6 @@ def test_tools_mixin_save_settings_persists_selected_keys():
 
     assert host.settings.data["ui/font_size"] == 19
     assert host.settings.data["ui/right_tab_index"] == 1
-    assert host.settings.data["ui/url_panel_expanded"] is False
     assert host.settings.data["ui/last_preset"] == _first_preset_name()
 
 
@@ -261,7 +239,7 @@ def test_tools_mixin_close_event_clears_worker_references():
     assert host.playwright_install_worker is None
 
 
-def test_data_mixin_load_settings_restores_font_preset_tab_and_url_panel():
+def test_data_mixin_load_settings_restores_font_preset_and_tab():
     preset_names = list(SITE_PRESETS.keys())
     selected_preset = preset_names[-1]
 
@@ -270,7 +248,6 @@ def test_data_mixin_load_settings_restores_font_preset_tab_and_url_panel():
             "geometry": b"fake-geometry",
             "ui/font_size": 17,
             "ui/right_tab_index": 2,
-            "ui/url_panel_expanded": False,
             "ui/last_preset": selected_preset,
         }
     )
@@ -280,7 +257,6 @@ def test_data_mixin_load_settings_restores_font_preset_tab_and_url_panel():
     assert host.restored_geometry == b"fake-geometry"
     assert host.applied_fonts[-1] == (17, False)
     assert host.right_tabs.currentIndex() == 2
-    assert host.url_collapsible._expanded is False
     assert host.combo_preset.currentText() == selected_preset
 
 

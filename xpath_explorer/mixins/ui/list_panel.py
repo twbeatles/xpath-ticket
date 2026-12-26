@@ -3,157 +3,169 @@
 """XPath Explorer mixin module (auto-split from legacy main file)."""
 
 from PySide6.QtCore import Qt
+from PySide6.QtGui import QKeySequence, QShortcut
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QCheckBox,
-    QGroupBox,
     QHBoxLayout,
     QHeaderView,
     QLabel,
-    QLineEdit,
-    QPushButton,
-    QScrollArea,
+    QStackedWidget,
     QTableView,
     QVBoxLayout,
-    QWidget,
 )
 
-from xpath_explorer.ui.widgets import NoWheelComboBox
+from xpath_explorer.ui.components.helpers import make_button, prepare_table
+from xpath_explorer.ui.components.tables import CenteredIconDelegate
+from xpath_explorer.ui.table_model import XPathItemTableModel as Model
+from xpath_explorer.ui.widgets import (
+    EmptyStateWidget,
+    ModernSearchInput,
+    NoWheelComboBox,
+)
 
 
 class ExplorerUIListPanelMixin:
     def _create_list_panel(self):
-        """XPath 목록 패널 - v3.5: 스크롤 추가"""
+        """XPath 목록 패널."""
         layout = QVBoxLayout(self.left_panel)
         layout.setContentsMargins(0, 0, 0, 0)
-        layout.setSpacing(0)
+        layout.setSpacing(8)
 
-        # 스크롤 영역 생성
-        list_scroll = QScrollArea()
-        list_scroll.setWidgetResizable(True)
-        list_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
-        list_scroll.setStyleSheet("""
-            QScrollArea {
-                border: none;
-                background: transparent;
-            }
-            QScrollArea > QWidget > QWidget {
-                background: transparent;
-            }
-        """)
-
-        list_content = QWidget()
-        list_layout = QVBoxLayout(list_content)
-        list_layout.setContentsMargins(0, 0, 10, 0)
-        list_layout.setSpacing(10)
-
-        # 헤더
         header_layout = QHBoxLayout()
-        title = QLabel("📋 XPath 목록")
+        title = QLabel("XPath 목록")
         title.setObjectName("title")
         header_layout.addWidget(title)
-
         header_layout.addStretch()
-
-        btn_add = QPushButton("+ 새 항목")
-        btn_add.setObjectName("primary")
-        btn_add.setCursor(Qt.CursorShape.PointingHandCursor)
-        btn_add.setToolTip("새로운 빈 항목 추가 (Ctrl+N)")
+        btn_add = make_button(
+            "새 항목", "plus", tooltip="편집기를 비우고 새 항목 작성 (Ctrl+Shift+N)"
+        )
         btn_add.clicked.connect(self._add_new_item)
         header_layout.addWidget(btn_add)
-        list_layout.addLayout(header_layout)
+        layout.addLayout(header_layout)
 
-        # 검색창 (독립적으로 배치, 더 크게)
-        search_group = QGroupBox("🔍 검색")
-        search_layout = QHBoxLayout()
-        search_layout.setContentsMargins(10, 8, 10, 8)
-
-        self.input_search = QLineEdit()
-        self.input_search.setObjectName("search_input")
-        self.input_search.setPlaceholderText("이름, 설명, XPath 검색...")
-        self.input_search.setMinimumHeight(32)
+        self.input_search = ModernSearchInput("이름, 설명, XPath, 태그 검색")
+        self.input_search.setToolTip("목록 검색 (Ctrl+F)")
         self.input_search.textChanged.connect(self._on_search_text_changed)
-        search_layout.addWidget(self.input_search)
+        layout.addWidget(self.input_search)
 
-        # 검색 초기화 버튼
-        self.btn_clear_search = QPushButton("✕")
-        self.btn_clear_search.setObjectName("icon_btn")
-        self.btn_clear_search.setFixedSize(28, 28)
-        self.btn_clear_search.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.btn_clear_search.setToolTip("검색어 초기화")
-        self.btn_clear_search.clicked.connect(lambda: self.input_search.clear())
-        self.btn_clear_search.setVisible(False)  # 기본 숨김
-        search_layout.addWidget(self.btn_clear_search)
-
-        search_group.setLayout(search_layout)
-        list_layout.addWidget(search_group)
-
-        # 필터 영역 (컴팩트하게)
         filter_layout = QHBoxLayout()
         filter_layout.setSpacing(8)
-
-        filter_layout.addWidget(QLabel("카테고리:"))
         self.combo_filter = NoWheelComboBox()
         self.combo_filter.addItem("전체", "")
-        self.combo_filter.setMinimumWidth(90)
         self.combo_filter.currentIndexChanged.connect(
             lambda _=None: self._refresh_table()
         )
-        filter_layout.addWidget(self.combo_filter)
-
-        filter_layout.addWidget(QLabel("태그:"))
         self.combo_tag_filter = NoWheelComboBox()
         self.combo_tag_filter.addItem("모든 태그")
         self.combo_tag_filter.currentTextChanged.connect(self._on_tag_filter_changed)
-        self.combo_tag_filter.setMinimumWidth(90)
-        filter_layout.addWidget(self.combo_tag_filter)
+        for text, combo in (
+            ("카테고리", self.combo_filter),
+            ("태그", self.combo_tag_filter),
+        ):
+            label = QLabel(text)
+            label.setProperty("tone", "muted")
+            label.setBuddy(combo)
+            combo.setAccessibleName(f"{text} 필터")
+            combo.setMinimumContentsLength(6)
+            filter_layout.addWidget(label)
+            filter_layout.addWidget(combo, 1)
 
-        self.chk_favorites_only = QCheckBox("⭐ 즐겨찾기")
+        self.chk_favorites_only = QCheckBox("즐겨찾기만")
         self.chk_favorites_only.stateChanged.connect(self._on_favorites_filter_changed)
         filter_layout.addWidget(self.chk_favorites_only)
+        layout.addLayout(filter_layout)
 
-        filter_layout.addStretch()
-
-        list_layout.addLayout(filter_layout)
-
-        # 목록 테이블 (Model/View 기반)
         self.table = QTableView()
+        self.table.setAccessibleName("XPath 목록")
         self.table.setModel(self.table_proxy)
-        table_hh = self.table.horizontalHeader()
-        if table_hh is not None:
-            table_hh.setSectionResizeMode(2, QHeaderView.ResizeMode.Interactive)
-            table_hh.setSectionResizeMode(4, QHeaderView.ResizeMode.Stretch)
-        table_vh = self.table.verticalHeader()
-        if table_vh is not None:
-            table_vh.setVisible(False)
-        self.table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
+        prepare_table(self.table)
         self.table.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
-        self.table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
         self.table.setSortingEnabled(False)
 
-        self.table.setColumnWidth(0, 30)  # 즐겨찾기
-        self.table.setColumnWidth(1, 30)  # 상태 아이콘
-        self.table.setColumnWidth(2, 140)  # 이름
-        self.table.setColumnWidth(3, 90)  # 카테고리
-        self.table.setColumnWidth(5, 60)  # 성공률
-        self.table.setColumnWidth(6, 40)  # 삭제
+        self._table_icon_delegate = CenteredIconDelegate(self.table)
+        for column in (Model.COLUMN_FAVORITE, Model.COLUMN_STATUS, Model.COLUMN_DELETE):
+            self.table.setItemDelegateForColumn(column, self._table_icon_delegate)
+        table_hh = self.table.horizontalHeader()
+        if table_hh is not None:
+            table_hh.setMinimumSectionSize(32)
+            table_hh.setSectionResizeMode(
+                Model.COLUMN_DESCRIPTION, QHeaderView.ResizeMode.Stretch
+            )
 
         self.table.clicked.connect(self._on_table_clicked)
         table_sm = self.table.selectionModel()
         if table_sm is not None:
             table_sm.currentRowChanged.connect(self._on_item_selected)
 
-        # 컨텍스트 메뉴
         self.table.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         self.table.customContextMenuRequested.connect(self._show_context_menu)
 
-        list_layout.addWidget(self.table, 1)
+        # 입력창에서 글자를 지울 때 항목이 삭제되지 않도록 목록 포커스로 제한한다.
+        delete_shortcut = QShortcut(QKeySequence(Qt.Key.Key_Delete), self.table)
+        delete_shortcut.setContext(Qt.ShortcutContext.WidgetShortcut)
+        delete_shortcut.activated.connect(self._delete_selected)
 
-        # 요약 정보
+        self.list_empty_state = EmptyStateWidget()
+        self.list_empty_state.btn_action.clicked.connect(self._on_empty_state_action)
+        self.list_stack = QStackedWidget()
+        self.list_stack.addWidget(self.table)
+        self.list_stack.addWidget(self.list_empty_state)
+        layout.addWidget(self.list_stack, 1)
+
         self.lbl_summary = QLabel("총 0개")
-        self.lbl_summary.setAlignment(Qt.AlignmentFlag.AlignRight)
         self.lbl_summary.setObjectName("info_label")
-        list_layout.addWidget(self.lbl_summary)
+        layout.addWidget(self.lbl_summary)
+        self._fit_table_to_font()
 
-        list_scroll.setWidget(list_content)
-        layout.addWidget(list_scroll)
+    def _fit_table_to_font(self):
+        """글꼴 크기에 맞춰 목록의 행 높이와 열 너비를 정한다."""
+        self.table.ensurePolished()
+        metrics = self.table.fontMetrics()
+        table_vh = self.table.verticalHeader()
+        if table_vh is not None:
+            table_vh.setDefaultSectionSize(metrics.height() + 12)
+        for column, sample in (
+            (Model.COLUMN_NAME, "login_mail_start_a"),
+            (Model.COLUMN_CATEGORY, "카테고리"),
+            (Model.COLUMN_SUCCESS_RATE, "성공률00"),
+        ):
+            self.table.setColumnWidth(column, metrics.horizontalAdvance(sample) + 16)
+        for column in (Model.COLUMN_FAVORITE, Model.COLUMN_STATUS, Model.COLUMN_DELETE):
+            self.table.setColumnWidth(column, 34)
+
+    def _update_list_empty_state(self, shown_count: int):
+        """목록이 비었을 때 이유와 다음 행동을 안내한다."""
+        stack = getattr(self, "list_stack", None)
+        if stack is None:
+            return
+        if shown_count > 0:
+            stack.setCurrentIndex(0)
+            return
+        if self.config.items:
+            self.list_empty_state.set_content(
+                "조건에 맞는 항목이 없습니다",
+                "검색어나 필터를 바꿔 보세요.",
+                "필터 초기화",
+            )
+        else:
+            self.list_empty_state.set_content(
+                "저장된 XPath가 없습니다",
+                "프리셋을 불러오거나, 오른쪽 편집기에서 요소를 선택해 저장하세요.",
+                "새 항목 작성",
+            )
+        stack.setCurrentIndex(1)
+
+    def _on_empty_state_action(self):
+        if self.config.items:
+            self._reset_filters()
+        else:
+            self._add_new_item()
+
+    def _reset_filters(self):
+        self.input_search.clear()
+        self._search_timer.stop()
+        self.combo_filter.setCurrentIndex(0)
+        self.combo_tag_filter.setCurrentIndex(0)
+        self.chk_favorites_only.setChecked(False)
+        self._refresh_table()

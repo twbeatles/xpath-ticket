@@ -5,6 +5,7 @@
 방법: `README.md`·`CLAUDE.md`·`docs/claude.md`·`CHANGELOG.md` 정독, CodeGraph MCP 우선 분석 후 grep·직접 열람·테스트 실행으로 보완. 코드는 수정하지 않음(본 보고서 파일만 신규 작성/갱신).
 이전 감사: 루트의 기존 `PROJECT_AUDIT.md`(v4.3 기준, 2026-08-21)는 본 감사로 대체한다. v4.3에서 수정 예고된 항목이 실제 반영됐는지도 재확인했다.
 후속(2026-10-10): 본 문서의 High-Risk 5건과 주요 갭은 v4.5(`CHANGELOG.md` 참고)에서 반영했다. 아래 본문은 감사 시점 기록으로 유지한다.
+후속(2026-12-26): §10에 재확인 + 신규 3건(편집 입력 유실·F5 Playwright 단독·중복 제외 위젯)과 적용한 조치를 기록했다.
 
 ---
 
@@ -320,3 +321,53 @@ README·CLAUDE·코드를 대조했다. v4.3 감사 때의 불일치(오버레�
 1. **[ISSUE-001] 시나리오 Playwright 게이트·창 액션 라우팅 (High)** — 주요 기능이 조건부로 동작하지 않는 유일한 High다.
 2. **[ISSUE-003] 레거시 평문 API 키 자동 파기 (Medium)** — 런타임 확정 + 수정이 작고(로드 1곳) 보안 효과가 크다.
 3. **[ISSUE-002] 클릭 테스트 확인 절차 (Medium)** — 티켓 도메인 특성상 한 번의 사고 비용이 크고 수정이 다이얼로그 1개 수준이다.
+
+---
+
+## 10. 2026-12-26 후속 감사 및 조치
+
+범위: Unreleased 작업분 + 사용자 제보 3건(편집 입력 유실·F5 Playwright 단독·미사용 파일 삭제). 제품 코드를 수정하지 않는 감사가 아니라 조치까지 포함한 회차다. 아래 ISSUE 번호는 본 후속 전용이다.
+
+### 재확인 (회귀 없음)
+
+- v4.5 수정분(클릭 확인·자동저장 복원·쿠키 공용 엔진·레거시 키 파기·원자적 쓰기 확대·retries 10 상한·30초 AI timeout·파일명 소독)은 코드상 유지된다. `validation.py:129-139` 클릭 확인, `files.py:32-84` 자동저장, `cookies.py:36-70` 공용 엔진, `ai/config.py:30-49` 키 파기를 열람으로 확인했다.
+- 전체 테스트 257개 통과, `check_docs_sync.py --strict-warnings` 오류·경고 0, `check_encoding_health.py` 이상 0, 릴리스 스모크(`https_smoke` HTTP 200 포함) 전부 PASS. 단, pytest 실행 파이썬의 `pytest-asyncio` 미설정 경고가 stderr에 찍혀 PowerShell 종료코드가 1로 보이나 테스트 결과 자체는 전부 통과다.
+
+### [ISSUE-101] 편집 중 다른 항목을 선택하면 미저장 입력이 사라짐
+
+- 위치: `mixins/data/editor.py::_on_item_selected` → `_load_to_editor` 무조건 덮어쓰기.
+- 심각도 및 우선순위: Medium / 즉시.
+- 신뢰도: Confirmed — 코드 경로상 확정(선택 변경 시 보관·확인 분기 없음). 사용자 제보와 일치.
+- 실제 영향: 목록을 빠르게 훑으며 비교·편집하는 흐름에서 입력이 조용히 유실된다. 데이터 손상(저장된 값 변경)은 없고 미저장 입력 유실이다.
+- 반증 검토: `_confirm_discard_unsaved`는 설정 단위(목록 전체) 가드라 항목 전환에는 걸리지 않음을 확인. 자동저장은 구조 변경 시점에만 찍혀 편집 중 입력은 보호하지 않는다.
+- 조치(적용): 매번 묻는 확인 창 대신 항목별 임시보관(`_editor_drafts`)을 택했다. 전환 시 미저장 입력을 보관하고 토스트로 알리고, 복귀 시 자동 복원한다. 저장·삭제·새 항목·프리셋 전환·설정 열기·복원 시 해당 보관분을 비운다(`editor.py`, `files.py`, `settings.py`, `app/main_window.py` 초기화).
+- 회귀 테스트: `tests/test_editor_draft_and_f5_playwright.py` — dirty 입력 보관→복원→저장 시 파기, clean 상태 미보관을 확인.
+
+### [ISSUE-102] Selenium이 꺼져 있고 Playwright만 연결되면 F5 전체 검증이 0개로 끝남
+
+- 위치: `workers/validate_worker.py::run` 진입 가드 `if not self.browser.is_alive(): finished.emit(0, ...)` — Selenium dead면 Playwright 연결과 무관하게 즉시 종료. `_validate_all`(`mixins/browser/validation.py:201-234`)은 둘 중 하나라도 살아 있으면 워커를 띄우므로 조건이 어긋난다.
+- 심각도 및 우선순위: High(주요 기능 조건부 실패이나 데이터 영향 없음) / 즉시.
+- 신뢰도: Confirmed — 코드 경로상 확정. 호출 관계: `_validate_all` → `ValidateWorker(browser, items, windows, playwright)` → 가드. `BatchTestWorker`는 항목별 라우팅이라 해당 없음(교차 확인).
+- 실제 영향: Playwright만 쓰는 사용자의 F5가 항상 "0/N 성공"을 보고한다. 개별 검증(Ctrl+T)은 정상이라 혼란이 크다.
+- 조치(적용): 가드를 "둘 다 죽었을 때만 종료"로 바꿨다. 추가로 `_record_validation_outcome`의 Selenium 스냅샷(`get_element_info`) 경로를 Playwright 항목·Selenium dead 때는 건너뛰도록 했다(성공 표시·통계는 유지, 속성 스냅샷만 생략). `is_alive`가 없는 테스트 더블은 기존 동작대로 살아 있다고 본다.
+- 회귀 테스트: 동일 파일 — dead Selenium + alive Playwright + `source_engine=playwright` 항목 1건으로 `finished(1, 1)`·`validated found=True` 확인.
+
+### [ISSUE-103] 미사용 `ui/components/buttons.py`·`containers.py`
+
+- 위치: `ui/components/buttons.py`(GradientButton·IconButton), `ui/components/containers.py`(CollapsibleBox). 실제 인스턴스화 없음 — `__init__.py`·`widgets.py` 재수출만 있고, `test_ui_regressions.py`의 `UNUSED_LEGACY` 제외 목록에 있었다.
+- 심각도 및 우선순위: Low / 구조 개선.
+- 신뢰도: Confirmed — 전체 저장소 검색에서 정의·재수출 외 사용처 0건.
+- 조치(적용): 2개 파일 삭제, `ui/components/__init__.py`·`ui/widgets.py` 파사드에서 제거, `packaging/pyinstaller/xpath_explorer.spec` hiddenimports 2줄 제거, 회귀 테스트의 `UNUSED_LEGACY`를 빈 집합으로. `collect_submodules("xpath_explorer")`가 남아 패키징 누락 위험은 없다.
+- 회귀 테스트: `test_ui_regressions.py` 하드코딩 색상 검사가 삭제된 파일 없이 통과, `check_docs_sync.py` 드리프트 0.
+
+### 문서 반영
+
+- `README.md`: 항목별 임시보관 동작(§3 목록 저장), F5 Playwright 단독 동작(§4 전체 검증) 2줄 추가.
+- `CHANGELOG.md` Unreleased 수정 절에 3건 추가.
+- `docs/UI_UX_PLAN.md` §5 제외 목록에서 3건을 해소 항목으로 이동(날짜 명기).
+
+### 최종 평가(2026-12-26)
+
+- 기능 정확성: Acceptable — 제보 3건 중 High 1건을 포함한 실행 경로 결함을 수정하고 회귀 테스트로 고정했다.
+- 안정성·데이터 무결성: Acceptable — 임시보관은 메모리 한정(재시작 시 소멸)이라 크래시 복구와는 별개다. 자동저장 스냅샷과 함께 동작한다.
+- 남은 공백: 시나리오 창/팝업 액션의 Selenium 전용 제약, DOM 번들 원본 HTML 직접 열기 주의 문구는 여전히 문서·코드 과제로 남는다.

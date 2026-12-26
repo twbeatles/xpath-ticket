@@ -1,20 +1,22 @@
 # -*- coding: utf-8 -*-
 """Split UI widget components."""
 
-from xpath_explorer.ui.components.buttons import GradientButton, IconButton
-from xpath_explorer.ui.components.containers import CollapsibleBox
-from xpath_explorer.ui.components.feedback import (
-    AnimatedStatusIndicator,
-    EmptyStateWidget,
-    StatusIndicator,
-    ToastWidget,
-)
-from xpath_explorer.ui.components.inputs import (
-    ModernSearchInput,
-    NoWheelComboBox,
-    NoWheelDoubleSpinBox,
-    NoWheelSpinBox,
-)
+from xpath_explorer.qt_compat import QT_AVAILABLE
+
+# helpers는 Qt가 없는 환경에서도 가져올 수 있어야 하므로 위젯만 조건부로 불러온다.
+if QT_AVAILABLE:
+    from xpath_explorer.ui.components.feedback import (
+        AnimatedStatusIndicator,
+        EmptyStateWidget,
+        StatusIndicator,
+        ToastWidget,
+    )
+    from xpath_explorer.ui.components.inputs import (
+        ModernSearchInput,
+        NoWheelComboBox,
+        NoWheelDoubleSpinBox,
+        NoWheelSpinBox,
+    )
 
 __all__ = [
     "NoWheelComboBox",
@@ -25,7 +27,4 @@ __all__ = [
     "StatusIndicator",
     "AnimatedStatusIndicator",
     "EmptyStateWidget",
-    "GradientButton",
-    "IconButton",
-    "CollapsibleBox",
 ]

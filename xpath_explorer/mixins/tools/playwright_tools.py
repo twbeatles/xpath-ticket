@@ -13,23 +13,30 @@ from xpath_explorer.core.perf import perf_span
 from xpath_explorer.qt_compat import (
     QApplication,
     QFileDialog,
-    QPushButton,
     Qt,
     QTableWidgetItem,
 )
 from xpath_explorer.runtime import logger
+from xpath_explorer.ui.components.helpers import (
+    make_button,
+    set_row_button,
+    set_tone,
+)
 
 
 class ExplorerPlaywrightToolsMixin:
     def _set_playwright_status_ui(self, connected: bool):
         if connected:
             self.lbl_pw_status.setText("● 연결됨")
-            self.lbl_pw_status.setStyleSheet("color: #a6e3a1;")
+            set_tone(self.lbl_pw_status, "success")
             self.btn_pw_toggle.setText("Playwright 종료")
         else:
             self.lbl_pw_status.setText("● 미연결")
-            self.lbl_pw_status.setStyleSheet("color: #f38ba8;")
+            set_tone(self.lbl_pw_status, "muted")
             self.btn_pw_toggle.setText("Playwright 시작")
+        apply_controls = getattr(self, "_set_scan_controls_enabled", None)
+        if callable(apply_controls):
+            apply_controls(connected)
 
     def _start_playwright_with_navigation(self, url: str) -> bool:
         if self.pw_manager is None:
@@ -199,19 +206,24 @@ class ExplorerPlaywrightToolsMixin:
                     window_item.setToolTip(elem.window_url or window_text)
                     self.table_scan_results.setItem(row, 4, window_item)
 
-                    btn_use = QPushButton("사용")
-                    btn_use.setObjectName("success")
-                    btn_use.setCursor(Qt.CursorShape.PointingHandCursor)
+                    btn_use = make_button("사용", role="row_btn")
+                    btn_use.setAccessibleName(f"{full_xpath} 사용")
                     btn_use.clicked.connect(
                         lambda checked, e=elem: self._use_scanned_element(e)
                     )
-                    self.table_scan_results.setCellWidget(row, 5, btn_use)
+                    set_row_button(self.table_scan_results, row, 5, btn_use)
 
                 self.table_scan_results.setUpdatesEnabled(True)
                 self.lbl_scan_summary.setText(f"스캔된 요소: {len(elements)}개")
-                self._show_toast(
-                    f"{len(elements)}개의 {scan_label}를 찾았습니다.", "success"
-                )
+                self._show_scan_results(len(elements))
+                if elements:
+                    self._show_toast(
+                        f"{scan_label} {len(elements)}개를 찾았습니다.", "success"
+                    )
+                else:
+                    self._show_toast(
+                        f"{scan_label}: 일치하는 요소가 없습니다.", "warning"
+                    )
 
         except Exception as e:
             self.table_scan_results.setUpdatesEnabled(True)
@@ -335,6 +347,7 @@ class ExplorerPlaywrightToolsMixin:
 
     def _use_scanned_element(self, element):
         """스캔된 요소를 편집기로 로드"""
+        self.right_tabs.setCurrentIndex(0)
         self.input_xpath.setPlainText(element.xpath)
         try:
             QApplication.clipboard().setText(element.xpath or "")

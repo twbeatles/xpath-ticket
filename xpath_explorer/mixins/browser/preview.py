@@ -21,8 +21,7 @@ class ExplorerBrowserPreviewMixin:
             xpath = self.input_xpath.toPlainText().strip()
 
             if not xpath:
-                self.lbl_live_preview.setText("🔍 매칭: -")
-                self.lbl_live_preview.setStyleSheet("color: #6c7086; font-size: 11px;")
+                self._set_live_preview("매칭 -", "muted")
                 return
 
             from xpath_explorer.workers.driver_guard import (
@@ -39,8 +38,7 @@ class ExplorerBrowserPreviewMixin:
                     if engine_name == "playwright"
                     else "브라우저 없음"
                 )
-                self.lbl_live_preview.setText(f"🔍 매칭: ({label})")
-                self.lbl_live_preview.setStyleSheet("color: #6c7086; font-size: 11px;")
+                self._set_live_preview(f"매칭 - ({label})", "muted")
                 return
             busy, _name = exclusive_driver_worker_running(self)
             if busy:
@@ -53,8 +51,7 @@ class ExplorerBrowserPreviewMixin:
                 self.live_preview_worker.cancel()
                 self.live_preview_worker.wait(WORKER_WAIT_TIMEOUT)
 
-            self.lbl_live_preview.setText("🔍 매칭: 계산 중...")
-            self.lbl_live_preview.setStyleSheet("color: #89b4fa; font-size: 11px;")
+            self._set_live_preview("매칭 확인 중...", "muted")
 
             from xpath_explorer.mixins import browser_mixin as browser_mixin_module
 
@@ -121,17 +118,15 @@ class ExplorerBrowserPreviewMixin:
         if count < 0:
             self._set_live_preview_error(getattr(self.browser, "last_error", ""))
         elif count == 0:
-            self.lbl_live_preview.setText("❌ 매칭: 0개")
-            self.lbl_live_preview.setToolTip("")
-            self.lbl_live_preview.setStyleSheet("color: #f38ba8; font-size: 11px;")
+            self._set_live_preview("매칭 0개", "error")
         elif count == 1:
-            self.lbl_live_preview.setText("✅ 매칭: 1개")
-            self.lbl_live_preview.setToolTip("")
-            self.lbl_live_preview.setStyleSheet("color: #a6e3a1; font-size: 11px;")
+            self._set_live_preview("매칭 1개", "success")
         else:
-            self.lbl_live_preview.setText(f"🔍 매칭: {count}개")
-            self.lbl_live_preview.setToolTip("")
-            self.lbl_live_preview.setStyleSheet("color: #fab387; font-size: 11px;")
+            self._set_live_preview(
+                f"매칭 {count}개",
+                "warning",
+                "여러 요소가 일치합니다. 첫 번째가 사용됩니다.",
+            )
 
     def _on_live_preview_failed(self, request_id: int, _error: str):
         if request_id != self._live_preview_request_id:

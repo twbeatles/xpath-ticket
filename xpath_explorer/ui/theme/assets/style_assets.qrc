@@ -1,0 +1,7 @@
+<RCC>
+  <qresource prefix="/xpath_theme">
+    <file>check.svg</file>
+    <file>chevron-down.svg</file>
+    <file>chevron-up.svg</file>
+  </qresource>
+</RCC>

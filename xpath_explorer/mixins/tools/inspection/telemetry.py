@@ -7,11 +7,9 @@ from datetime import datetime
 from xpath_explorer.qt_compat import (
     QDialog,
     QFileDialog,
-    QHBoxLayout,
     QHeaderView,
     QLabel,
     QMessageBox,
-    QPushButton,
     QTableWidget,
     QTableWidgetItem,
     QTabWidget,
@@ -19,19 +17,25 @@ from xpath_explorer.qt_compat import (
     QWidget,
 )
 from xpath_explorer.runtime import error_telemetry, logger
+from xpath_explorer.ui.components.helpers import (
+    dialog_footer,
+    make_button,
+    prepare_table,
+)
 
 
 class TelemetryInspectionMixin:
     def _show_error_telemetry(self):
         """오류 텔레메트리 대시보드."""
         dialog = QDialog(self)
-        dialog.setWindowTitle("🚨 오류 텔레메트리")
+        dialog.setWindowTitle("오류 텔레메트리")
         dialog.resize(860, 560)
 
         layout = QVBoxLayout(dialog)
 
         lbl_summary = QLabel()
-        lbl_summary.setStyleSheet("font-size: 14px; font-weight: bold; padding: 8px;")
+        lbl_summary.setObjectName("summary")
+        lbl_summary.setWordWrap(True)
         layout.addWidget(lbl_summary)
 
         tabs = QTabWidget()
@@ -42,6 +46,7 @@ class TelemetryInspectionMixin:
         table_top = QTableWidget()
         table_top.setColumnCount(4)
         table_top.setHorizontalHeaderLabels(["횟수", "모듈", "함수", "메시지"])
+        prepare_table(table_top)
         top_hh = table_top.horizontalHeader()
         if top_hh is not None:
             top_hh.setSectionResizeMode(0, QHeaderView.ResizeMode.ResizeToContents)
@@ -49,13 +54,14 @@ class TelemetryInspectionMixin:
             top_hh.setSectionResizeMode(2, QHeaderView.ResizeMode.ResizeToContents)
             top_hh.setSectionResizeMode(3, QHeaderView.ResizeMode.Stretch)
         top_layout.addWidget(table_top)
-        tabs.addTab(tab_top, "Top 오류")
+        tabs.addTab(tab_top, "자주 발생한 오류")
 
         tab_recent = QWidget()
         recent_layout = QVBoxLayout(tab_recent)
         table_recent = QTableWidget()
         table_recent.setColumnCount(4)
         table_recent.setHorizontalHeaderLabels(["시간", "레벨", "위치", "메시지"])
+        prepare_table(table_recent)
         recent_hh = table_recent.horizontalHeader()
         if recent_hh is not None:
             recent_hh.setSectionResizeMode(0, QHeaderView.ResizeMode.ResizeToContents)
@@ -68,9 +74,9 @@ class TelemetryInspectionMixin:
         def refresh_view():
             summary = error_telemetry.get_summary(top_n=30)
             lbl_summary.setText(
-                f"누적 오류: {summary['total_errors']}건 | "
-                f"치명 오류: {summary['critical_count']}건 | "
-                f"고유 오류 유형: {summary['unique_error_types']}개 | "
+                f"누적 오류: {summary['total_errors']}건 · "
+                f"치명 오류: {summary['critical_count']}건 · "
+                f"고유 오류 유형: {summary['unique_error_types']}개 · "
                 f"버퍼 이벤트: {summary['buffered_events']}건"
             )
 
@@ -96,9 +102,7 @@ class TelemetryInspectionMixin:
 
         refresh_view()
 
-        btn_layout = QHBoxLayout()
-
-        btn_save = QPushButton("💾 리포트 저장")
+        btn_save = make_button("리포트 저장", "save")
 
         def save_report():
             default_name = (
@@ -126,9 +130,8 @@ class TelemetryInspectionMixin:
                 self._show_toast(f"리포트 저장 실패: {e}", "error")
 
         btn_save.clicked.connect(save_report)
-        btn_layout.addWidget(btn_save)
 
-        btn_clear = QPushButton("🧹 텔레메트리 초기화")
+        btn_clear = make_button("텔레메트리 초기화", "trash", "danger")
 
         def clear_telemetry():
             choice = QMessageBox.question(
@@ -144,15 +147,13 @@ class TelemetryInspectionMixin:
             self._show_toast("오류 텔레메트리가 초기화되었습니다.", "success")
 
         btn_clear.clicked.connect(clear_telemetry)
-        btn_layout.addWidget(btn_clear)
 
-        btn_refresh = QPushButton("↻ 새로고침")
+        btn_refresh = make_button("새로고침", "refresh")
         btn_refresh.clicked.connect(refresh_view)
-        btn_layout.addWidget(btn_refresh)
 
-        btn_close = QPushButton("닫기")
+        btn_close = make_button("닫기")
         btn_close.clicked.connect(dialog.reject)
-        btn_layout.addWidget(btn_close)
-
-        layout.addLayout(btn_layout)
+        layout.addLayout(
+            dialog_footer(btn_close, left=[btn_refresh, btn_save, btn_clear])
+        )
         dialog.exec()

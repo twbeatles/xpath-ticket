@@ -3,12 +3,13 @@
 """XPath Explorer mixin module (auto-split from legacy main file)."""
 
 from PySide6.QtCore import Qt
-from PySide6.QtWidgets import QSplitter, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QApplication, QSplitter, QVBoxLayout, QWidget
 
 from xpath_explorer.core.constants import (
     APP_TITLE,
 )
-from xpath_explorer.ui.styles import STYLE
+from xpath_explorer.ui.styles import build_style
+from xpath_explorer.ui.theme.palette import apply_palette
 from xpath_explorer.ui.widgets import ToastWidget
 
 
@@ -16,54 +17,47 @@ class ExplorerUIWindowMixin:
     def _init_ui(self):
         """UI 초기화"""
         self.setWindowTitle(APP_TITLE)
+        self.setMinimumSize(960, 600)
         self.resize(1400, 900)
 
-        # 중앙 위젯
+        app = QApplication.instance()
+        if isinstance(app, QApplication):
+            apply_palette(app)
+        self.setStyleSheet(build_style(self._font_size))
+
         central_widget = QWidget()
+        central_widget.setObjectName("app_root")
         self.setCentralWidget(central_widget)
 
-        # 메인 레이아웃
         main_layout = QVBoxLayout(central_widget)
-        main_layout.setSpacing(10)
-        main_layout.setContentsMargins(15, 15, 15, 15)
+        main_layout.setSpacing(8)
+        main_layout.setContentsMargins(12, 10, 12, 8)
 
-        # 1. 메뉴바
         self._create_menu()
-
-        # 2. 브라우저 컨트롤 패널
         self._create_browser_panel()
         main_layout.addLayout(self.browser_layout)
+        main_layout.addLayout(self._create_url_panel())
 
-        # 2.5 URL 패널 (Collapsible)
-        self.url_panel = self._create_url_panel()
-        main_layout.addWidget(self.url_panel)
-
-        # 3. 메인 작업 영역 (스플리터)
         self.splitter = QSplitter(Qt.Orientation.Horizontal)
+        self.splitter.setChildrenCollapsible(False)
         main_layout.addWidget(self.splitter, 1)
 
-        # 3.1 왼쪽: XPath 목록
         self.left_panel = QWidget()
         self._create_list_panel()
         self.splitter.addWidget(self.left_panel)
 
-        # 3.2 오른쪽: 상세 편집 및 도구
         self.right_panel = QWidget()
         self._create_editor_panel()
         self.splitter.addWidget(self.right_panel)
 
-        # 스플리터 비율 (6:4)
         self.splitter.setStretchFactor(0, 6)
-        self.splitter.setStretchFactor(1, 4)
+        self.splitter.setStretchFactor(1, 5)
+        self.splitter.setSizes([740, 620])
 
-        # 4. 상태 표시줄 패널
         self._create_status_panel()
         main_layout.addLayout(self.status_layout)
 
-        # 스타일 적용
-        self.setStyleSheet(STYLE)
-
-        # Toast 알림 초기화
+        self._set_browser_controls_enabled(False)
         self.toast = ToastWidget(self)
 
     def resizeEvent(self, a0):

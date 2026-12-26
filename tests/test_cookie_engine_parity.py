@@ -166,7 +166,7 @@ def test_load_cookies_into_playwright_session(tmp_path, monkeypatch):
 
     assert [c["name"] for c in pw.set_calls] == ["ok"]
     assert pw.reloaded == 1
-    assert "success 1, failed 1" in host.toasts[-1]
+    assert "성공 1개, 실패 1개" in host.toasts[-1]
 
 
 def test_clear_cookies_on_playwright_session():

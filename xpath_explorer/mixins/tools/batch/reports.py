@@ -10,18 +10,22 @@ from typing import Any, Dict, List, Optional, Tuple
 
 from xpath_explorer.qt_compat import (
     QDialog,
-    QDialogButtonBox,
     QFileDialog,
     QHeaderView,
     QLabel,
     QPlainTextEdit,
-    Qt,
     QTableWidget,
     QTableWidgetItem,
     QVBoxLayout,
 )
 from xpath_explorer.runtime import error_telemetry
 from xpath_explorer.tools.csv_safety import sanitize_csv_value
+from xpath_explorer.ui.components.helpers import (
+    dialog_footer,
+    make_button,
+    prepare_table,
+    result_item,
+)
 
 
 class BatchReportMixin:
@@ -220,12 +224,13 @@ class BatchReportMixin:
                 max(0, int(r.get("retry_count", 0) or 0)) for r in results
             )
 
-        cancelled_text = " | 상태: 취소됨" if cancelled else ""
+        cancelled_text = " · 취소됨" if cancelled else ""
         summary = QLabel(
-            f"총 {total}개 | 성공 {success_count} | 실패 {total - success_count} | "
-            f"성공률 {success_rate:.1f}% | 총 재시도 {retry_total}{cancelled_text}"
+            f"총 {total}개 · 성공 {success_count} · 실패 {total - success_count} · "
+            f"성공률 {success_rate:.1f}% · 총 재시도 {retry_total}{cancelled_text}"
         )
-        summary.setStyleSheet("font-size: 15px; font-weight: bold; padding: 8px;")
+        summary.setObjectName("summary")
+        summary.setWordWrap(True)
         layout.addWidget(summary)
 
         table = QTableWidget()
@@ -233,6 +238,7 @@ class BatchReportMixin:
         table.setHorizontalHeaderLabels(
             ["상태", "이름", "프레임", "창", "개수", "결과"]
         )
+        prepare_table(table)
         batch_hh = table.horizontalHeader()
         if batch_hh is not None:
             batch_hh.setSectionResizeMode(0, QHeaderView.ResizeMode.ResizeToContents)
@@ -246,9 +252,7 @@ class BatchReportMixin:
             row = table.rowCount()
             table.insertRow(row)
             success = bool(r.get("success"))
-            status = QTableWidgetItem("✅" if success else "❌")
-            status.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
-            table.setItem(row, 0, status)
+            table.setItem(row, 0, result_item(success))
             table.setItem(
                 row, 1, QTableWidgetItem(str(r.get("name", r.get("item_name", "-"))))
             )
@@ -268,16 +272,14 @@ class BatchReportMixin:
             table.setItem(
                 row,
                 5,
-                QTableWidgetItem(
-                    str(r.get("msg", "Found" if success else "Not found"))
-                ),
+                QTableWidgetItem(str(r.get("msg", "찾음" if success else "찾지 못함"))),
             )
 
         layout.addWidget(table)
 
         top_failures = self._top_failure_reasons(results, top_n=5)
         if top_failures:
-            layout.addWidget(QLabel("Top 실패 원인"))
+            layout.addWidget(QLabel("주요 실패 원인"))
             txt_failures = QPlainTextEdit()
             txt_failures.setReadOnly(True)
             txt_failures.setMaximumHeight(120)
@@ -290,19 +292,19 @@ class BatchReportMixin:
             layout.addWidget(txt_failures)
 
         telemetry_summary = error_telemetry.get_summary(top_n=5)
-        layout.addWidget(QLabel("에러 텔레메트리 요약"))
+        layout.addWidget(QLabel("오류 텔레메트리 요약"))
         txt_telemetry = QPlainTextEdit()
         txt_telemetry.setReadOnly(True)
         txt_telemetry.setMaximumHeight(140)
         top_errors = telemetry_summary.get("top_errors", [])
         telemetry_lines = [
-            f"총 에러: {telemetry_summary.get('total_errors', 0)}",
-            f"치명적 에러: {telemetry_summary.get('critical_count', 0)}",
+            f"총 오류: {telemetry_summary.get('total_errors', 0)}",
+            f"치명적 오류: {telemetry_summary.get('critical_count', 0)}",
             f"최근 버퍼 이벤트: {telemetry_summary.get('buffered_events', 0)}",
         ]
         if top_errors:
             telemetry_lines.append("")
-            telemetry_lines.append("Top Error Types:")
+            telemetry_lines.append("자주 발생한 오류")
             for idx, row in enumerate(top_errors, start=1):
                 telemetry_lines.append(
                     f"{idx}. {row.get('module', '?')}.{row.get('function', '?')} - "
@@ -311,11 +313,8 @@ class BatchReportMixin:
         txt_telemetry.setPlainText("\n".join(telemetry_lines))
         layout.addWidget(txt_telemetry)
 
-        btn_box = QDialogButtonBox(QDialogButtonBox.StandardButton.Close)
-        btn_csv = btn_box.addButton("CSV 저장", QDialogButtonBox.ButtonRole.ActionRole)
-        btn_md = btn_box.addButton(
-            "Markdown 저장", QDialogButtonBox.ButtonRole.ActionRole
-        )
+        btn_csv = make_button("CSV 저장", "save")
+        btn_md = make_button("Markdown 저장", "save")
         btn_csv.clicked.connect(
             lambda: self._save_batch_results(
                 results,
@@ -330,7 +329,8 @@ class BatchReportMixin:
                 results, "md", cancelled=cancelled, title=title, retry_total=retry_total
             )
         )
-        btn_box.rejected.connect(dialog.reject)
-        layout.addWidget(btn_box)
+        btn_close = make_button("닫기")
+        btn_close.clicked.connect(dialog.reject)
+        layout.addLayout(dialog_footer(btn_close, left=[btn_csv, btn_md]))
 
         dialog.exec()

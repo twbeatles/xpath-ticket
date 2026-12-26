@@ -74,6 +74,7 @@ class ExplorerDataFilesMixin:
                 self._show_toast(f"자동 저장 복원 실패: {e}", "error")
                 return
             self.config = restored
+            getattr(self, "_clear_editor_drafts", lambda: None)()
             self._editing_original_name = ""
             self._table_data_dirty = True
             self._filter_options_dirty = True
@@ -108,16 +109,20 @@ class ExplorerDataFilesMixin:
         return True
 
     def _new_config(self):
+        had_unsaved = self._is_config_dirty()
         if not self._confirm_discard_unsaved("새 설정"):
             return
+        # 방금 저장 여부를 물었다면 같은 내용을 다시 묻지 않는다.
         if (
-            QMessageBox.question(
-                self, "새 설정", "모든 항목을 지우고 초기화하시겠습니까?"
+            had_unsaved
+            or QMessageBox.question(
+                self, "새 설정", "현재 목록을 비우고 새로 시작할까요?"
             )
             == QMessageBox.StandardButton.Yes
         ):
             self.config = SiteConfig.from_preset("빈 템플릿")
             self._editing_original_name = ""
+            getattr(self, "_clear_editor_drafts", lambda: None)()
             self._table_data_dirty = True
             self._filter_options_dirty = True
             self._refresh_table(refresh_filters=True)
@@ -137,7 +142,8 @@ class ExplorerDataFilesMixin:
                 with open(fname, "r", encoding="utf-8") as f:
                     data = json.load(f)
                     self.config = SiteConfig.from_dict(data)
-                    self._editing_original_name = ""
+                    getattr(self, "_clear_editor_drafts", lambda: None)()
+                    self._clear_editor()
                     self._table_data_dirty = True
                     self._filter_options_dirty = True
                     self._refresh_table(refresh_filters=True)

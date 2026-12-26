@@ -1,490 +1,283 @@
 # -*- coding: utf-8 -*-
-"""
-XPath Explorer Widgets v3.6
-- Enhanced Toast notifications with slide animation
-- Modern styling and effects
-- NoWheel widgets for better UX
-- AnimatedStatusIndicator with pulse effect
-- ModernSearchInput with focus animation
-"""
+"""Toast, connection indicator, and empty-state widgets."""
 
-from PySide6.QtCore import QEasingCurve, QPoint, QPropertyAnimation, Qt, QTimer
-from PySide6.QtGui import QColor
+import sys
+
+from PySide6.QtCore import (
+    QEasingCurve,
+    QParallelAnimationGroup,
+    QPoint,
+    QPropertyAnimation,
+    Qt,
+    QTimer,
+)
 from PySide6.QtWidgets import (
+    QApplication,
+    QDialog,
     QFrame,
-    QGraphicsDropShadowEffect,
     QGraphicsOpacityEffect,
     QHBoxLayout,
     QLabel,
+    QMessageBox,
     QPushButton,
     QVBoxLayout,
 )
 
+from xpath_explorer.ui.components.helpers import make_icon_button
+from xpath_explorer.ui.theme import tokens
+from xpath_explorer.ui.theme.icons import icon
+
+
+def animations_enabled() -> bool:
+    """Follow the Windows "애니메이션 효과" accessibility setting."""
+    if sys.platform != "win32":
+        return True
+    try:
+        import ctypes
+
+        enabled = ctypes.c_int(1)
+        spi_get_client_area_animation = 0x1042
+        ctypes.windll.user32.SystemParametersInfoW(
+            spi_get_client_area_animation, 0, ctypes.byref(enabled), 0
+        )
+        return bool(enabled.value)
+    except Exception:
+        return True
+
 
 class ToastWidget(QFrame):
-    """
-    화면 상단에 표시되는 모던 Toast 알림
-    - 슬라이드 + 페이드 애니메이션
-    - 테마 색상 지원
-    - 그림자 효과
-    """
+    """화면 상단 알림. 열려 있는 다이얼로그가 있으면 그 위에 표시한다."""
 
-    # 테마별 색상 정의 (bg, accent, icon, glow)
-    THEMES = {
-        "success": {
-            "bg": "rgba(30, 60, 40, 0.95)",
-            "accent": "#a6e3a1",
-            "icon": "✅",
-            "glow": "rgba(166, 227, 161, 0.4)",
-        },
-        "warning": {
-            "bg": "rgba(60, 45, 30, 0.95)",
-            "accent": "#fab387",
-            "icon": "⚠️",
-            "glow": "rgba(250, 179, 135, 0.4)",
-        },
-        "error": {
-            "bg": "rgba(60, 30, 35, 0.95)",
-            "accent": "#f38ba8",
-            "icon": "❌",
-            "glow": "rgba(243, 139, 168, 0.4)",
-        },
-        "info": {
-            "bg": "rgba(30, 40, 60, 0.95)",
-            "accent": "#89b4fa",
-            "icon": "ℹ️",
-            "glow": "rgba(137, 180, 250, 0.4)",
-        },
+    BOTTOM_MARGIN = 96
+    DURATION_MS = 180
+    MIN_ERROR_MS = 6000
+
+    ICONS = {
+        "success": ("check", tokens.SUCCESS),
+        "warning": ("alert", tokens.WARNING),
+        "error": ("alert", tokens.ERROR),
+        "info": ("info", tokens.ACCENT),
     }
 
     def __init__(self, parent=None):
         super().__init__(parent)
         self.setObjectName("toast_widget")
+        self._home = parent
+        self._pending = ("", "info", 3000)
 
-        # 레이아웃 설정
         layout = QHBoxLayout(self)
-        layout.setContentsMargins(16, 12, 16, 12)
-        layout.setSpacing(10)
+        layout.setContentsMargins(12, 8, 8, 8)
+        layout.setSpacing(8)
 
-        # 아이콘 라벨
         self.lbl_icon = QLabel()
-        self.lbl_icon.setStyleSheet("font-size: 18px; background: transparent;")
-        self.lbl_icon.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.lbl_icon.setMinimumWidth(24)
         layout.addWidget(self.lbl_icon)
 
-        # 메시지 라벨
         self.label = QLabel()
+        self.label.setTextFormat(Qt.TextFormat.PlainText)
         self.label.setWordWrap(True)
-        self.label.setAlignment(Qt.AlignmentFlag.AlignVCenter)
         layout.addWidget(self.label, 1)
 
-        # 닫기 버튼
-        self.btn_close = QPushButton("✕")
-        self.btn_close.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.btn_close.setFixedSize(24, 24)
+        self.btn_close = make_icon_button("x", "알림 닫기")
         self.btn_close.clicked.connect(self._close_toast)
         layout.addWidget(self.btn_close)
 
-        # 초기 숨김
         self.hide()
 
-        # 타이머
         self._timer = QTimer(self)
         self._timer.setSingleShot(True)
         self._timer.timeout.connect(self._start_fade_out)
 
-        # 애니메이션 객체 (재사용을 위해 None 초기화)
-        self._fade_anim = None
-        self._slide_anim = None
-        self._fade_out_anim = None
-        self._slide_up_anim = None
+        # 알림 직후 다이얼로그가 닫히는 경우가 있어, 닫힌 뒤의 창 상태로 위치를 정한다.
+        self._present_timer = QTimer(self)
+        self._present_timer.setSingleShot(True)
+        self._present_timer.setInterval(0)
+        self._present_timer.timeout.connect(self._present)
 
-        # 그래픽 효과 객체
-        self._opacity_effect = QGraphicsOpacityEffect(self)
-        self._opacity_effect.setOpacity(1.0)
-
-        # 그림자 효과
-        self._shadow = QGraphicsDropShadowEffect(self)
-        self._shadow.setBlurRadius(30)
-        self._shadow.setColor(QColor(0, 0, 0, 120))
-        self._shadow.setOffset(0, 8)
-
-    def _ensure_shadow_effect(self) -> QGraphicsDropShadowEffect:
-        """Qt가 기존 effect를 삭제한 경우 안전하게 재생성한다."""
-        shadow = getattr(self, "_shadow", None)
-        if shadow is not None:
-            try:
-                shadow.blurRadius()
-                return shadow
-            except RuntimeError:
-                pass
-
-        shadow = QGraphicsDropShadowEffect(self)
-        shadow.setBlurRadius(30)
-        shadow.setColor(QColor(0, 0, 0, 120))
-        shadow.setOffset(0, 8)
-        self._shadow = shadow
-        return shadow
-
-    def _ensure_opacity_effect(self) -> QGraphicsOpacityEffect:
-        """Qt가 기존 effect를 삭제한 경우 안전하게 재생성한다."""
-        opacity_effect = getattr(self, "_opacity_effect", None)
-        if opacity_effect is not None:
-            try:
-                opacity_effect.opacity()
-                return opacity_effect
-            except RuntimeError:
-                pass
-
-        opacity_effect = QGraphicsOpacityEffect(self)
-        opacity_effect.setOpacity(1.0)
-        self._opacity_effect = opacity_effect
-        return opacity_effect
+        self._animation = None
 
     def show_toast(self, message: str, toast_type: str = "info", duration: int = 3000):
-        """
-        Toast 메시지 표시
+        """duration이 0이면 자동으로 닫지 않는다. 오류는 읽을 시간을 더 준다."""
+        if toast_type not in self.ICONS:
+            toast_type = "info"
+        if toast_type == "error" and duration > 0:
+            duration = max(duration, self.MIN_ERROR_MS)
+        self._pending = (message, toast_type, duration)
+        self._present_timer.start()
 
-        Args:
-            message: 표시할 메시지
-            toast_type: "success", "warning", "error", "info"
-            duration: 표시 시간 (ms), 0이면 자동 닫힘 없음
-        """
-        # 이전 타이머 정지
-        self._timer.stop()
+    def _find_host(self):
+        modal = QApplication.activeModalWidget()
+        if isinstance(modal, QDialog) and not isinstance(modal, QMessageBox):
+            if modal.isVisible() and modal.width() >= 360:
+                return modal
+        return self._home
 
-        # 진행 중인 애니메이션 즉시 정리 (중복 방지)
-        self._cleanup_animations()
+    def _attach(self, host):
+        if host is self.parentWidget():
+            return
+        self.setParent(host)
+        if isinstance(host, QDialog):
+            host.finished.connect(lambda _=0, h=host: self._detach_from(h))
 
-        # 위젯이 보이는 상태면 즉시 숨김 후 재표시
-        if self.isVisible():
+    def _detach_from(self, host):
+        if self.parentWidget() is host:
+            self._timer.stop()
+            self._stop_animation()
             self.hide()
+            self.setParent(self._home)
 
-        # 테마 가져오기
-        theme = self.THEMES.get(toast_type, self.THEMES["info"])
+    def _present(self):
+        message, toast_type, duration = self._pending
+        self._timer.stop()
+        self._stop_animation()
+        self._attach(self._find_host())
 
-        # 동적 스타일 적용
-        self.setStyleSheet(f"""
-            QFrame#toast_widget {{
-                background: {theme["bg"]};
-                border-radius: 14px;
-                border: 2px solid {theme["accent"]};
-            }}
-            QLabel {{
-                color: #ffffff;
-                font-family: 'Pretendard', 'Segoe UI', sans-serif;
-                font-weight: 600;
-                font-size: 14px;
-                background: transparent;
-            }}
-            QPushButton {{
-                background: transparent;
-                border: none;
-                color: rgba(255, 255, 255, 0.5);
-                font-weight: bold;
-                font-size: 14px;
-                border-radius: 12px;
-            }}
-            QPushButton:hover {{
-                color: #ffffff;
-                background: rgba(255, 255, 255, 0.15);
-            }}
-        """)
-
-        # 그림자 색상 업데이트
-        shadow = self._ensure_shadow_effect()
-        shadow.setColor(QColor(theme["glow"]))
-        self.setGraphicsEffect(shadow)
-
-        # 컨텐츠 설정
-        self.lbl_icon.setText(theme["icon"])
+        icon_name, color = self.ICONS[toast_type]
+        self.setStyleSheet(
+            f"QFrame#toast_widget {{ background-color: {tokens.RAISED};"
+            f" border: 1px solid {color}; border-radius: 8px; }}"
+        )
+        self.lbl_icon.setPixmap(icon(icon_name, color).pixmap(18, 18))
         self.label.setText(message)
+        self.label.setAccessibleName(message)
 
-        # 크기 조정
-        self.adjustSize()
-        self.setMinimumWidth(300)
-        self.setMaximumWidth(600)
-
-        # 위치 설정 (중앙 상단)
+        self._resize_to_host()
         self._update_position()
-
-        # 애니메이션 시작
-        self._start_slide_in()
-
-        # 자동 닫기 타이머
+        self.show()
+        self.raise_()
+        self._animate(showing=True)
         if duration > 0:
             self._timer.start(duration)
 
+    def _resize_to_host(self):
+        parent = self.parentWidget()
+        available = parent.width() - 32 if parent is not None else 560
+        text_width = self.label.fontMetrics().horizontalAdvance(self.label.text())
+        width = max(min(text_width + 100, 560, available), min(280, available))
+        self.setFixedWidth(width)
+        layout = self.layout()
+        height = layout.heightForWidth(width) if layout is not None else -1
+        self.setFixedHeight(max(height, self.minimumSizeHint().height()))
+
     def _update_position(self):
-        """Toast 위치 업데이트 (부모 중앙 상단)"""
+        """부모 창의 아래쪽 가운데로 이동. 도구 줄과 하단 버튼을 가리지 않는다."""
         parent = self.parentWidget()
         if parent is None:
             return
-        parent_rect = parent.rect()
-        x = (parent_rect.width() - self.width()) // 2
-        self._target_y = 40  # 최종 위치
-        self._start_y = -self.height() - 20  # 시작 위치 (화면 밖)
-        self.move(x, self._start_y)
+        y = parent.height() - self.height() - self.BOTTOM_MARGIN
+        self.move((parent.width() - self.width()) // 2, max(8, y))
 
-    def _start_slide_in(self):
-        """슬라이드 인 + 페이드 인 애니메이션"""
-        self.show()
-        self.raise_()
+    def _animate(self, showing: bool):
+        if not animations_enabled():
+            if not showing:
+                self.hide()
+            return
 
-        # 기존 애니메이션 정리 (메모리 누수 방지)
-        self._cleanup_animations()
+        effect = QGraphicsOpacityEffect(self)
+        effect.setOpacity(0.0 if showing else 1.0)
+        self.setGraphicsEffect(effect)
+        rest = self.pos()
+        lowered = rest + QPoint(0, 8)
+        curve = QEasingCurve.Type.OutCubic if showing else QEasingCurve.Type.InCubic
 
-        # 투명도 효과 설정
-        opacity_effect = self._ensure_opacity_effect()
-        self.setGraphicsEffect(opacity_effect)
-        opacity_effect.setOpacity(0)
+        group = QParallelAnimationGroup(self)
+        fade = QPropertyAnimation(effect, b"opacity", group)
+        fade.setStartValue(0.0 if showing else 1.0)
+        fade.setEndValue(1.0 if showing else 0.0)
+        slide = QPropertyAnimation(self, b"pos", group)
+        slide.setStartValue(lowered if showing else rest)
+        slide.setEndValue(rest if showing else lowered)
+        for animation in (fade, slide):
+            animation.setDuration(self.DURATION_MS)
+            animation.setEasingCurve(curve)
+            group.addAnimation(animation)
+        group.finished.connect(self._on_shown if showing else self._on_hidden)
+        self._animation = group
+        group.start()
 
-        # 페이드 인
-        self._fade_anim = QPropertyAnimation(opacity_effect, b"opacity", self)
-        self._fade_anim.setDuration(300)
-        self._fade_anim.setStartValue(0.0)
-        self._fade_anim.setEndValue(1.0)
-        self._fade_anim.setEasingCurve(QEasingCurve.Type.OutCubic)
-        self._fade_anim.start()
+    def _stop_animation(self):
+        if self._animation is not None:
+            self._animation.stop()
+            self._animation.deleteLater()
+            self._animation = None
+        self.setGraphicsEffect(None)  # type: ignore[arg-type]
 
-        # 슬라이드 다운 (위치 애니메이션)
-        self._slide_anim = QPropertyAnimation(self, b"pos", self)
-        self._slide_anim.setDuration(350)
-        self._slide_anim.setStartValue(QPoint(self.x(), self._start_y))
-        self._slide_anim.setEndValue(QPoint(self.x(), self._target_y))
-        self._slide_anim.setEasingCurve(QEasingCurve.Type.OutBack)
-        self._slide_anim.finished.connect(self._on_slide_in_finished)
-        self._slide_anim.start()
+    def _on_shown(self):
+        self._stop_animation()
 
-    def _on_slide_in_finished(self):
-        """슬라이드 인 완료 후 그림자 효과 적용"""
-        # 그림자 다시 적용 (opacity effect와 충돌 방지)
-        shadow = self._ensure_shadow_effect()
-        shadow.setBlurRadius(25)
-        self.setGraphicsEffect(shadow)
+    def _on_hidden(self):
+        self._stop_animation()
+        self.hide()
 
     def _start_fade_out(self):
-        """페이드 아웃 + 슬라이드 업 애니메이션"""
-        # 기존 애니메이션 정리
-        self._cleanup_animations()
-
-        # 투명도 효과로 전환
-        opacity_effect = self._ensure_opacity_effect()
-        self.setGraphicsEffect(opacity_effect)
-        opacity_effect.setOpacity(1.0)
-
-        # 페이드 아웃
-        self._fade_out_anim = QPropertyAnimation(opacity_effect, b"opacity", self)
-        self._fade_out_anim.setDuration(250)
-        self._fade_out_anim.setStartValue(1.0)
-        self._fade_out_anim.setEndValue(0.0)
-        self._fade_out_anim.setEasingCurve(QEasingCurve.Type.InCubic)
-        self._fade_out_anim.finished.connect(self.hide)
-        self._fade_out_anim.start()
-
-        # 슬라이드 업
-        self._slide_up_anim = QPropertyAnimation(self, b"pos", self)
-        self._slide_up_anim.setDuration(250)
-        self._slide_up_anim.setStartValue(QPoint(self.x(), self.y()))
-        self._slide_up_anim.setEndValue(QPoint(self.x(), self._start_y))
-        self._slide_up_anim.setEasingCurve(QEasingCurve.Type.InCubic)
-        self._slide_up_anim.start()
-
-    def _cleanup_animations(self):
-        """기존 애니메이션 정리 (메모리 누수 방지)"""
-        for anim in [
-            self._fade_anim,
-            self._slide_anim,
-            self._fade_out_anim,
-            self._slide_up_anim,
-        ]:
-            if anim is not None:
-                anim.stop()
-                anim.deleteLater()
-
-        self._fade_anim = None
-        self._slide_anim = None
-        self._fade_out_anim = None
-        self._slide_up_anim = None
+        self._stop_animation()
+        self._animate(showing=False)
 
     def _close_toast(self):
-        """Toast 즉시 닫기"""
         self._timer.stop()
         self._start_fade_out()
 
 
 class StatusIndicator(QFrame):
-    """
-    연결 상태 표시 인디케이터
-    - 애니메이션 glow 효과
-    - 상태별 색상
-    """
+    """연결 상태 점. 상태 문구와 함께 사용한다."""
 
     def __init__(self, parent=None):
         super().__init__(parent)
-        self.setFixedSize(12, 12)
+        self.setFixedSize(10, 10)
         self._connected = False
         self._update_style()
 
     def set_connected(self, connected: bool):
-        """연결 상태 설정"""
-        self._connected = connected
-        self._update_style()
-
-    def _update_style(self):
-        """스타일 업데이트"""
-        if self._connected:
-            color = "#a6e3a1"
-            glow = "rgba(166, 227, 161, 0.6)"
-        else:
-            color = "#f38ba8"
-            glow = "rgba(243, 139, 168, 0.6)"
-
-        self.setStyleSheet(f"""
-            QFrame {{
-                background-color: {color};
-                border-radius: 6px;
-                border: 2px solid {glow};
-            }}
-        """)
-
-
-class AnimatedStatusIndicator(QFrame):
-    """
-    펄스 애니메이션이 있는 상태 인디케이터
-    - 연결/해제 상태에 따른 색상 변경
-    - 부드러운 펄스 효과
-    - 위젯 삭제 시 타이머 안전 정리
-    """
-
-    def __init__(self, parent=None):
-        super().__init__(parent)
-        self.setFixedSize(16, 16)
-        self._connected = False
-        self._pulse_opacity = 1.0
-
-        # 펄스 애니메이션
-        self._pulse_timer = QTimer(self)
-        self._pulse_timer.timeout.connect(self._do_pulse)
-        self._pulse_direction = -1
-
-        self._update_style()
-
-    def set_connected(self, connected: bool):
-        """연결 상태 설정"""
-        if self._connected == connected:
-            return
-
-        self._connected = connected
-        self._update_style()
-
-        # 연결 시 펄스 애니메이션 시작
-        if connected:
-            self._pulse_timer.start(50)
-        else:
-            self._pulse_timer.stop()
-            self._pulse_opacity = 1.0
+        if self._connected != connected:
+            self._connected = connected
+            self._update_style()
 
     def is_connected(self) -> bool:
         return self._connected
 
-    def _do_pulse(self):
-        """펄스 애니메이션 프레임"""
-        self._pulse_opacity += self._pulse_direction * 0.03
-
-        if self._pulse_opacity <= 0.4:
-            self._pulse_direction = 1
-        elif self._pulse_opacity >= 1.0:
-            self._pulse_direction = -1
-
-        self._update_style()
-
     def _update_style(self):
-        """스타일 업데이트"""
-        if self._connected:
-            color = "#a6e3a1"
-            glow_base = (166, 227, 161)
-        else:
-            color = "#f38ba8"
-            glow_base = (243, 139, 168)
+        color = tokens.SUCCESS if self._connected else tokens.DISABLED
+        self.setStyleSheet(
+            f"QFrame {{ background-color: {color}; border: none; border-radius: 5px; }}"
+        )
 
-        glow = f"rgba({glow_base[0]}, {glow_base[1]}, {glow_base[2]}, {self._pulse_opacity * 0.6:.2f})"
 
-        self.setStyleSheet(f"""
-            QFrame {{
-                background-color: {color};
-                border-radius: 8px;
-                border: 2px solid {glow};
-            }}
-        """)
-
-    def cleanup(self):
-        """리소스 정리 (명시적 호출용)"""
-        if self._pulse_timer.isActive():
-            self._pulse_timer.stop()
-
-    def deleteLater(self):
-        """위젯 삭제 시 타이머 안전 정리"""
-        self.cleanup()
-        super().deleteLater()
+# 이전 이름 호환. 계속 깜빡이던 효과는 상태 정보를 더하지 않아 제거했다.
+AnimatedStatusIndicator = StatusIndicator
 
 
 class EmptyStateWidget(QFrame):
-    """
-    빈 상태를 표시하는 위젯
-    - 아이콘 + 메시지 + 액션 버튼
-    """
+    """빈 화면 안내: 무엇이 비었는지와 다음에 할 일."""
 
     def __init__(
         self,
-        icon: str = "📭",
-        message: str = "데이터가 없습니다.",
+        title: str = "표시할 항목이 없습니다",
+        message: str = "",
         action_text: str | None = None,
         parent=None,
     ):
         super().__init__(parent)
         self.setObjectName("empty_state_widget")
-
         layout = QVBoxLayout(self)
-        layout.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        layout.setSpacing(16)
+        layout.setContentsMargins(16, 24, 16, 24)
+        layout.setSpacing(8)
+        layout.addStretch()
 
-        # 아이콘
-        self.lbl_icon = QLabel(icon)
-        self.lbl_icon.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.lbl_icon.setStyleSheet("font-size: 48px; background: transparent;")
-        layout.addWidget(self.lbl_icon)
-
-        # 메시지
+        self.lbl_title = QLabel(title)
+        self.lbl_title.setObjectName("empty_title")
         self.lbl_message = QLabel(message)
-        self.lbl_message.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.lbl_message.setWordWrap(True)
-        self.lbl_message.setStyleSheet("""
-            color: #7f849c;
-            font-size: 15px;
-            font-weight: 600;
-            background: transparent;
-        """)
-        layout.addWidget(self.lbl_message)
+        self.lbl_message.setProperty("tone", "muted")
+        for label in (self.lbl_title, self.lbl_message):
+            label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            label.setWordWrap(True)
+            layout.addWidget(label)
 
-        # 액션 버튼 (옵션)
-        self.btn_action = None
-        if action_text:
-            self.btn_action = QPushButton(action_text)
-            self.btn_action.setObjectName("primary")
-            self.btn_action.setCursor(Qt.CursorShape.PointingHandCursor)
-            layout.addWidget(self.btn_action, 0, Qt.AlignmentFlag.AlignCenter)
+        self.btn_action = QPushButton(action_text or "")
+        self.btn_action.setVisible(bool(action_text))
+        layout.addWidget(self.btn_action, 0, Qt.AlignmentFlag.AlignCenter)
+        layout.addStretch()
 
-        self.setStyleSheet("""
-            QFrame#empty_state_widget {
-                background: transparent;
-                padding: 40px;
-            }
-        """)
-
-    def set_icon(self, icon: str):
-        self.lbl_icon.setText(icon)
-
-    def set_message(self, message: str):
+    def set_content(self, title: str, message: str, action_text: str = ""):
+        self.lbl_title.setText(title)
         self.lbl_message.setText(message)
+        self.btn_action.setText(action_text)
+        self.btn_action.setVisible(bool(action_text))

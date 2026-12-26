@@ -63,7 +63,6 @@ class XPathFilterProxyModel(QSortFilterProxyModel):
 
         if (
             self._category_filter
-            and self._all_category_value
             and self._category_filter != self._all_category_value
             and item.category != self._category_filter
         ):
@@ -74,7 +73,6 @@ class XPathFilterProxyModel(QSortFilterProxyModel):
 
         if (
             self._tag_filter
-            and self._all_tag_value
             and self._tag_filter != self._all_tag_value
             and self._tag_filter not in item.tags
         ):

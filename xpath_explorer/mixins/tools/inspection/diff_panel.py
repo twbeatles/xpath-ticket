@@ -6,15 +6,26 @@ from xpath_explorer.qt_compat import (
     QDialog,
     QHeaderView,
     QLabel,
-    QPushButton,
-    Qt,
     QTableWidget,
     QTableWidgetItem,
     QVBoxLayout,
 )
+from xpath_explorer.ui.components.helpers import (
+    dialog_footer,
+    make_button,
+    prepare_table,
+    tone_color,
+)
 from xpath_explorer.workers.background import (
     DiffAnalyzeWorker,
 )
+
+DIFF_STATUS = {
+    "unchanged": ("변경 없음", "success"),
+    "modified": ("변경됨", "warning"),
+    "missing": ("찾지 못함", "error"),
+    "found": ("찾음", "info"),
+}
 
 
 class DiffInspectionMixin:
@@ -35,20 +46,19 @@ class DiffInspectionMixin:
             return
 
         dialog = QDialog(self)
-        dialog.setWindowTitle("🔍 XPath 변경 감지 (Diff 분석)")
+        dialog.setWindowTitle("XPath 변경 감지 (Diff 분석)")
         dialog.resize(800, 550)
 
         layout = QVBoxLayout(dialog)
 
         # 분석 버튼
-        btn_analyze = QPushButton("🔍 전체 분석 실행")
-        btn_analyze.setObjectName("warning")
-        btn_analyze.setCursor(Qt.CursorShape.PointingHandCursor)
+        btn_analyze = make_button("전체 분석 실행", "search", "primary")
         layout.addWidget(btn_analyze)
 
         # 요약 라벨
-        lbl_summary = QLabel("분석 버튼을 클릭하여 시작하세요.")
-        lbl_summary.setStyleSheet("font-size: 14px; padding: 10px;")
+        lbl_summary = QLabel("저장된 요소 정보와 현재 페이지를 비교합니다.")
+        lbl_summary.setObjectName("summary")
+        lbl_summary.setWordWrap(True)
         layout.addWidget(lbl_summary)
 
         # 결과 테이블
@@ -58,12 +68,12 @@ class DiffInspectionMixin:
         diff_hh = table.horizontalHeader()
         if diff_hh is not None:
             diff_hh.setSectionResizeMode(2, QHeaderView.ResizeMode.Stretch)
-        table.setColumnWidth(0, 50)
-        table.setColumnWidth(1, 120)
+            for column in (0, 1):
+                diff_hh.setSectionResizeMode(
+                    column, QHeaderView.ResizeMode.ResizeToContents
+                )
         table.setColumnWidth(3, 200)
-        diff_vh = table.verticalHeader()
-        if diff_vh is not None:
-            diff_vh.setVisible(False)
+        prepare_table(table)
         layout.addWidget(table)
 
         def _render_diff_results(results):
@@ -72,8 +82,9 @@ class DiffInspectionMixin:
                 table.setRowCount(len(results))
                 unchanged = modified = missing = 0
                 for row, result in enumerate(results):
-                    status_item = QTableWidgetItem(result.status_icon)
-                    status_item.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
+                    label, tone = DIFF_STATUS.get(result.status, ("확인 필요", "muted"))
+                    status_item = QTableWidgetItem(label)
+                    status_item.setForeground(tone_color(tone))
                     table.setItem(row, 0, status_item)
 
                     table.setItem(row, 1, QTableWidgetItem(result.item_name))
@@ -97,7 +108,7 @@ class DiffInspectionMixin:
                     elif result.status == "missing":
                         missing += 1
                 lbl_summary.setText(
-                    f"분석 완료: ✅ 변경없음 {unchanged}개 | ⚠️ 수정됨 {modified}개 | ❌ 찾지못함 {missing}개"
+                    f"분석 완료: 변경 없음 {unchanged}개 · 변경됨 {modified}개 · 찾지 못함 {missing}개"
                 )
             finally:
                 table.setUpdatesEnabled(True)
@@ -139,8 +150,8 @@ class DiffInspectionMixin:
         )
 
         # 닫기 버튼
-        btn_close = QPushButton("닫기")
+        btn_close = make_button("닫기")
         btn_close.clicked.connect(dialog.reject)
-        layout.addWidget(btn_close)
+        layout.addLayout(dialog_footer(btn_close))
 
         dialog.exec()

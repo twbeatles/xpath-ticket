@@ -8,6 +8,10 @@ from xpath_explorer.core.constants import (
     WORKER_WAIT_TIMEOUT,
 )
 from xpath_explorer.core.perf import perf_span
+from xpath_explorer.qt_compat import QApplication, Qt
+from xpath_explorer.ui.components.helpers import repolish, set_tone
+from xpath_explorer.ui.theme import tokens
+from xpath_explorer.ui.theme.icons import icon
 
 
 class ExplorerBrowserNavigationMixin:
@@ -37,36 +41,37 @@ class ExplorerBrowserNavigationMixin:
         self._last_browser_state = is_alive
         self._last_window_count = window_count
 
-        # AnimatedStatusIndicator 업데이트
         self.status_indicator.set_connected(is_alive)
+        self._set_browser_controls_enabled(is_alive)
 
         if is_alive:
-            self.lbl_status.setText(f"{self.config.name}")
-            self.lbl_status.setObjectName("status_connected")
-            self.btn_open.setText("🔴 브라우저 닫기")
-            self.btn_open.setObjectName("danger")
+            self.lbl_status.setText("연결됨")
+            set_tone(self.lbl_status, "success")
             self._refresh_windows(prefer_popup=True)
         else:
-            self.lbl_status.setText("연결 안됨")
-            self.lbl_status.setObjectName("status_disconnected")
-            self.btn_open.setText("🌐 브라우저 열기")
-            self.btn_open.setObjectName("primary")
+            self.lbl_status.setText("연결 안 됨")
+            set_tone(self.lbl_status, "muted")
             self.combo_windows.clear()
             self.combo_frames.clear()
             self._frame_selection_explicit = False
             self._window_selection_explicit = False
             self._last_window_count = 0
             self._set_picker_action_enabled(False)
+        self._update_open_button(is_alive)
 
-        # 스타일 리로드 (색상 변경 적용)
-        status_style = self.lbl_status.style()
-        if status_style is not None:
-            status_style.unpolish(self.lbl_status)
-            status_style.polish(self.lbl_status)
-        button_style = self.btn_open.style()
-        if button_style is not None:
-            button_style.unpolish(self.btn_open)
-            button_style.polish(self.btn_open)
+    def _update_open_button(self, connected: bool):
+        """연결 전에는 주 동작으로 강조하고, 연결 후에는 보조 동작으로 낮춘다."""
+        if connected:
+            self.btn_open.setText("브라우저 닫기")
+            self.btn_open.setObjectName("danger")
+            self.btn_open.setIcon(icon("x", tokens.ERROR))
+            self.btn_open.setToolTip("제어 중인 브라우저를 종료합니다.")
+        else:
+            self.btn_open.setText("브라우저 열기")
+            self.btn_open.setObjectName("primary")
+            self.btn_open.setIcon(icon("globe", tokens.ON_ACCENT))
+            self.btn_open.setToolTip("크롬 브라우저를 실행합니다.")
+        repolish(self.btn_open)
 
     def _toggle_browser(self):
         """브라우저 열기/닫기"""
@@ -77,6 +82,7 @@ class ExplorerBrowserNavigationMixin:
                 self.picker_watcher = None
             self.browser.close()
             self._set_picker_action_enabled(False)
+            self._check_browser()
             self._show_toast("브라우저가 종료되었습니다.", "info")
         else:
             # 설정의 URL 사용
@@ -84,12 +90,24 @@ class ExplorerBrowserNavigationMixin:
             if not start_url:
                 start_url = "about:blank"
 
-            self._show_toast("브라우저를 시작합니다...", "info", 5000)
+            # 드라이버 생성은 UI 스레드를 막으므로, 막히기 전에 상태를 먼저 그린다.
+            self.btn_open.setText("브라우저 여는 중...")
+            self.btn_open.setEnabled(False)
+            QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
+            self.btn_open.repaint()
+            started = False
+            try:
+                started = self.browser.create_driver()
+                if started:
+                    self.browser.navigate(start_url)
+                    self.input_url.setText(start_url)
+            finally:
+                QApplication.restoreOverrideCursor()
+                self.btn_open.setEnabled(True)
+                self._update_open_button(started)
 
-            if self.browser.create_driver():
-                self.browser.navigate(start_url)
-                self.input_url.setText(start_url)
-                self._refresh_windows()
+            if started:
+                self._check_browser()
                 self._show_toast("브라우저가 실행되었습니다.", "success")
             else:
                 last_error = getattr(self.browser, "last_error", "")
@@ -113,7 +131,7 @@ class ExplorerBrowserNavigationMixin:
             self.browser.navigate(url)
             self._show_toast(f"이동 중: {url}", "info")
         else:
-            self._show_toast("브라우저가 실행되지 않았습니다.", "warning")
+            self._show_toast("먼저 '브라우저 열기'를 눌러 연결하세요.", "warning")
 
     def _browser_back(self):
         if not self.browser.is_alive():
@@ -207,9 +225,9 @@ class ExplorerBrowserNavigationMixin:
         self._window_selection_explicit = True
         if self.browser.switch_window(handle):
             self._scan_frames()
-            self._show_toast("윈도우가 전환되었습니다.", "success")
+            self._show_toast("창을 전환했습니다.", "success")
         else:
-            self._show_toast("윈도우 전환 실패", "error")
+            self._show_toast("창을 전환하지 못했습니다.", "error")
             self._refresh_windows()
 
     def _on_frame_changed(self, index):
@@ -230,8 +248,8 @@ class ExplorerBrowserNavigationMixin:
             last_error = getattr(self.browser, "last_error", "")
             self._show_toast(last_error or "프레임 전환 실패", "error")
 
-    def _scan_frames(self):
-        """iframe 목록 스캔"""
+    def _scan_frames(self, notify: bool = False):
+        """iframe 목록 스캔. 자동 갱신 때는 알림을 띄우지 않는다."""
         with perf_span("ui.scan_frames"):
             manual_target = (
                 self._get_frame_combo_path()
@@ -252,7 +270,7 @@ class ExplorerBrowserNavigationMixin:
                     frames = self.browser.get_all_frames()
                 for path, identifier in frames:
                     indent = "  " * path.count("/")
-                    self.combo_frames.addItem(f"{indent}📄 {identifier}", path)
+                    self.combo_frames.addItem(f"{indent}{identifier}", path)
                 if manual_target and self.combo_frames.findData(manual_target) < 0:
                     manual_target = None
                     self._frame_selection_explicit = False
@@ -274,6 +292,7 @@ class ExplorerBrowserNavigationMixin:
                     target_frame,
                     explicit=getattr(self, "_frame_selection_explicit", False),
                 )
-                self._show_toast(f"{len(frames)}개의 프레임을 찾았습니다.", "info")
+                if notify:
+                    self._show_toast(f"{len(frames)}개의 프레임을 찾았습니다.", "info")
             finally:
                 self.combo_frames.blockSignals(False)

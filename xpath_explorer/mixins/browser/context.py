@@ -5,6 +5,7 @@
 from typing import Any, Dict, Optional, cast
 
 from xpath_explorer.core.config import XPathItem
+from xpath_explorer.ui.components.helpers import set_tone
 
 
 class ExplorerBrowserContextMixin:
@@ -257,6 +258,9 @@ class ExplorerBrowserContextMixin:
             display = detail[:25] + "..."
         else:
             display = detail or "오류"
-        self.lbl_live_preview.setText(f"⚠️ {display}")
-        self.lbl_live_preview.setToolTip(detail)
-        self.lbl_live_preview.setStyleSheet("color: #f38ba8; font-size: 11px;")
+        self._set_live_preview(display, "error", detail)
+
+    def _set_live_preview(self, text: str, tone: str, tooltip: str = ""):
+        self.lbl_live_preview.setText(text)
+        self.lbl_live_preview.setToolTip(tooltip)
+        set_tone(self.lbl_live_preview, tone)

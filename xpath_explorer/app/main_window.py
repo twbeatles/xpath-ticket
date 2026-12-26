@@ -101,6 +101,7 @@ if QT_AVAILABLE:
             self._dom_diff_baseline = []
             self._dom_diff_source = ""
             self._editing_original_name = ""
+            self._editor_drafts = {}
             self.undo_action = None
             self.redo_action = None
 
@@ -154,6 +155,17 @@ else:
     XPathExplorer = cast(Any, _HeadlessXPathExplorer)
 
 
+def _install_korean_qt_strings(app) -> bool:
+    """확인 창의 예/아니요 등 Qt 기본 버튼을 한국어로 표시한다."""
+    from PySide6.QtCore import QLibraryInfo, QTranslator
+
+    translator = QTranslator(app)
+    directory = QLibraryInfo.path(QLibraryInfo.LibraryPath.TranslationsPath)
+    if not translator.load("qtbase_ko", directory):
+        return False
+    return app.installTranslator(translator)
+
+
 def main():
     configure_qt_env()
     require_qt()
@@ -161,6 +173,7 @@ def main():
         return
     app = QApplication(sys.argv)
     app.setStyle("Fusion")
+    _install_korean_qt_strings(app)
 
     window = XPathExplorer()
     window.show()

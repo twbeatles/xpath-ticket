@@ -55,14 +55,18 @@ hiddenimports = [
     'xpath_explorer.core.browser_assets.timing',
     'xpath_explorer.ui.styles',
     'xpath_explorer.ui.theme.style_sheet',
+    'xpath_explorer.ui.theme.icons',
+    'xpath_explorer.ui.theme.palette',
+    'xpath_explorer.ui.theme.style_assets_rc',
+    'xpath_explorer.ui.theme.tokens',
     'xpath_explorer.core.config',
     'xpath_explorer.core.paths',
     'xpath_explorer.qt_compat',
     'xpath_explorer.ui.widgets',
     'xpath_explorer.ui.components.inputs',
     'xpath_explorer.ui.components.feedback',
-    'xpath_explorer.ui.components.buttons',
-    'xpath_explorer.ui.components.containers',
+    'xpath_explorer.ui.components.helpers',
+    'xpath_explorer.ui.components.tables',
     'xpath_explorer.mixins.contracts',
     'xpath_explorer.browser.playwright_deps',
     'xpath_explorer.browser.playwright_models',
@@ -96,7 +100,7 @@ hiddenimports = [
     'xpath_explorer.ui.table_model',
     'xpath_explorer.ui.filter_proxy',
     # PySide6 (필수)
-    'PySide6.QtWidgets', 'PySide6.QtCore', 'PySide6.QtGui',
+    'PySide6.QtWidgets', 'PySide6.QtCore', 'PySide6.QtGui', 'PySide6.QtSvg',
 
     # Selenium (필수)
     'selenium.webdriver', 'selenium.webdriver.chrome.service',
@@ -199,7 +203,12 @@ qt_excludes = [
 a.binaries = [b for b in a.binaries if not any(x in b[0].lower() for x in qt_excludes)]
 
 # 불필요 데이터 제거
-a.datas = [d for d in a.datas if not any(x in d[0].lower() for x in ['translations', 'examples'])]
+# 번역 파일은 확인 창 버튼에 쓰는 한국어(qtbase_ko)만 남긴다.
+a.datas = [
+    d for d in a.datas
+    if 'qtbase_ko' in d[0].lower()
+    or not any(x in d[0].lower() for x in ['translations', 'examples'])
+]
 
 # ============================================================================
 # PYZ & EXE

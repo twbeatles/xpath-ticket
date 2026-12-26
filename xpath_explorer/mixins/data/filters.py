@@ -99,18 +99,12 @@ class ExplorerDataFiltersMixin:
         self._table_data_dirty = True
 
     def _update_table_summary(self, items_to_show: List[XPathItem]):
+        total = len(self.config.items)
+        shown = len(items_to_show)
         verified_count = sum(1 for item in items_to_show if item.is_verified)
-        self.lbl_summary.setText(
-            f"총 {len(self.config.items)}개 (필터됨: {len(items_to_show)}개) | ✅ {verified_count}"
-        )
-        if len(items_to_show) == 0 and len(self.config.items) > 0:
-            self.lbl_summary.setText(
-                f"검색 결과 없음 (전체: {len(self.config.items)}개)"
-            )
-        elif len(self.config.items) == 0:
-            self.lbl_summary.setText(
-                "항목이 없습니다. '+ 새 항목' 버튼을 클릭하여 추가하세요."
-            )
+        count_text = f"총 {total}개" if shown == total else f"{total}개 중 {shown}개"
+        self.lbl_summary.setText(f"{count_text}, 검증 성공 {verified_count}개")
+        self._update_list_empty_state(shown)
 
     def _refresh_table(self, filter_cat=None, refresh_filters: bool = False):
         """테이블 갱신 - 모델/프록시 기반 필터 반영."""
@@ -144,8 +138,6 @@ class ExplorerDataFiltersMixin:
         """[BUG-003] 검색어 변경 시 타이머 시작 (Debounce)"""
         self._search_text = text.strip()
         self._search_timer.start()
-        # X 버튼 표시/숨김
-        self.btn_clear_search.setVisible(bool(text.strip()))
 
     def _perform_search(self):
         """Debounce 후 실제 검색"""

@@ -16,6 +16,9 @@ from xpath_explorer.qt_compat import (
     QMenu,
     QMessageBox,
 )
+from xpath_explorer.ui.components.helpers import show_result
+from xpath_explorer.ui.theme import tokens
+from xpath_explorer.ui.theme.icons import icon
 
 
 class ExplorerDataEditorMixin:
@@ -30,14 +33,17 @@ class ExplorerDataEditorMixin:
 
         column = index.column()
         if column == 0:
-            item.is_favorite = not item.is_favorite
-            self.table_model.notify_item_changed(item.name)
-            self.table_proxy.invalidateFilter()
-            self._update_table_summary(self._get_displayed_items())
-            status = "추가" if item.is_favorite else "해제"
-            self._show_toast(f"'{item.name}' 즐겨찾기 {status}", "success", 1500)
+            self._toggle_favorite(item)
         elif column == 6:
             self._delete_item(item.name)
+
+    def _toggle_favorite(self, item: XPathItem):
+        item.is_favorite = not item.is_favorite
+        self.table_model.notify_item_changed(item.name)
+        self.table_proxy.invalidateFilter()
+        self._update_table_summary(self._get_displayed_items())
+        status = "추가" if item.is_favorite else "해제"
+        self._show_toast(f"'{item.name}' 즐겨찾기 {status}", "success", 1500)
 
     def _get_current_table_item(self) -> Optional[XPathItem]:
         """현재 선택된 목록 항목 반환."""
@@ -48,13 +54,151 @@ class ExplorerDataEditorMixin:
         if not index.isValid():
             return None
         return self.table_proxy.get_item(index.row())
-        return None
+
+    def _draft_key_for_current(self) -> str:
+        """현재 편집 중인 항목의 임시보관 키."""
+        return str(getattr(self, "_editing_original_name", "") or "")
+
+    def _capture_editor_state(self) -> dict:
+        """현재 에디터 입력값을 딕셔너리로 복사한다."""
+        category_combo = getattr(self, "input_category", None)
+        category_value = ""
+        category_text = ""
+        if category_combo is not None:
+            try:
+                raw_value = category_combo.currentData()
+                if isinstance(raw_value, str) and raw_value:
+                    category_value = raw_value
+            except Exception:
+                category_value = ""
+            try:
+                category_text = str(category_combo.currentText() or "")
+            except Exception:
+                category_text = ""
+        input_tags = getattr(self, "input_tags", None)
+        return {
+            "name": self.input_name.text() if hasattr(self, "input_name") else "",
+            "category_value": category_value,
+            "category_text": category_text,
+            "description": self.input_desc.text() if hasattr(self, "input_desc") else "",
+            "xpath": self.input_xpath.toPlainText() if hasattr(self, "input_xpath") else "",
+            "css": self.input_css.text() if hasattr(self, "input_css") else "",
+            "tags": input_tags.text() if input_tags is not None else "",
+        }
+
+    def _loaded_state_for_item(self, item: XPathItem) -> dict:
+        """저장된 항목의 에디터 표시값을 딕셔너리로 만든다."""
+        return {
+            "name": item.name or "",
+            "category_value": item.category or "",
+            "category_text": "",
+            "description": item.description or "",
+            "xpath": item.xpath or "",
+            "css": item.css_selector or "",
+            "tags": ", ".join(item.tags or []),
+        }
+
+    def _is_editor_dirty(self) -> bool:
+        """로드된 값과 다르면 True. 목록을 훑을 때 매번 묻지 않기 위한 판단용."""
+        if not all(
+            hasattr(self, attr)
+            for attr in ("input_name", "input_category", "input_desc", "input_xpath", "input_css", "input_tags")
+        ):
+            return False
+        current = self._capture_editor_state()
+        original_name = str(getattr(self, "_editing_original_name", "") or "").strip()
+        if not original_name:
+            return any(
+                [
+                    current["name"].strip(),
+                    current["xpath"].strip(),
+                    current["description"].strip(),
+                    current["css"].strip(),
+                    current["tags"].strip(),
+                ]
+            )
+        get_item = getattr(self, "config", None)
+        loaded_item = get_item.get_item(original_name) if hasattr(get_item, "get_item") else None
+        if loaded_item is None:
+            return any(
+                [
+                    current["name"].strip(),
+                    current["xpath"].strip(),
+                    current["description"].strip(),
+                    current["css"].strip(),
+                    current["tags"].strip(),
+                ]
+            )
+        loaded = self._loaded_state_for_item(loaded_item)
+        if (
+            current["name"] != loaded["name"]
+            or current["description"] != loaded["description"]
+            or current["xpath"] != loaded["xpath"]
+            or current["css"] != loaded["css"]
+            or current["tags"] != loaded["tags"]
+        ):
+            return True
+        if current["category_value"] and current["category_value"] != loaded["category_value"]:
+            return True
+        return False
+
+    def _stash_editor_draft(self) -> bool:
+        """저장되지 않은 입력을 항목별 임시보관에 남긴다. 보관하면 True."""
+        drafts = getattr(self, "_editor_drafts", None)
+        if drafts is None:
+            self._editor_drafts = {}
+            drafts = self._editor_drafts
+        if not self._is_editor_dirty():
+            return False
+        key = self._draft_key_for_current() or "__new__"
+        drafts[key] = self._capture_editor_state()
+        self._show_toast("저장하지 않은 입력은 임시 보관됩니다.", "info", 2000)
+        return True
+
+    def _restore_editor_draft(self, key: str) -> bool:
+        """해당 항목의 임시보관 입력을 에디터에 되돌린다. 복원하면 True."""
+        drafts = getattr(self, "_editor_drafts", None) or {}
+        draft = drafts.get(key)
+        if not isinstance(draft, dict) or not draft:
+            return False
+        self.input_name.setText(str(draft.get("name", "") or ""))
+        category_value = str(draft.get("category_value", "") or "")
+        category_text = str(draft.get("category_text", "") or "")
+        if category_value:
+            index = self.input_category.findData(category_value)
+            if index >= 0:
+                self.input_category.setCurrentIndex(index)
+            elif category_text:
+                self.input_category.setCurrentText(category_text)
+        elif category_text:
+            self.input_category.setCurrentText(category_text)
+        self.input_desc.setText(str(draft.get("description", "") or ""))
+        self.input_xpath.setPlainText(str(draft.get("xpath", "") or ""))
+        self.input_css.setText(str(draft.get("css", "") or ""))
+        self.input_tags.setText(str(draft.get("tags", "") or ""))
+        self._show_toast("임시 보관된 입력을 되돌렸습니다.", "info", 2000)
+        return True
+
+    def _discard_editor_draft(self, key: str) -> None:
+        drafts = getattr(self, "_editor_drafts", None)
+        if isinstance(drafts, dict):
+            drafts.pop(key, None)
+            if key != "__new__":
+                drafts.pop("__new__", None)
+
+    def _clear_editor_drafts(self) -> None:
+        if isinstance(getattr(self, "_editor_drafts", None), dict):
+            self._editor_drafts.clear()
 
     def _on_item_selected(self, *_args):
-        """테이블 항목 선택 시 에디터로 로드"""
+        """테이블 항목 선택 시 에디터로 로드. 미저장 입력은 임시 보관한다."""
+        current_key = self._draft_key_for_current()
+        if current_key or self._is_editor_dirty():
+            self._stash_editor_draft()
         item = self._get_current_table_item()
         if item:
             self._load_to_editor(item)
+            self._restore_editor_draft(item.name)
 
     def _load_to_editor(self, item: XPathItem):
         self._editing_original_name = item.name
@@ -74,7 +218,13 @@ class ExplorerDataEditorMixin:
         self.input_css.setText(item.css_selector)
         self.input_tags.setText(", ".join(item.tags))
 
-        meta = f"최근 검증: {'성공' if item.is_verified else '미검증'}\n"
+        if item.is_verified:
+            state, tone = "성공", "success"
+        elif item.test_count > 0:
+            state, tone = "실패", "error"
+        else:
+            state, tone = "아직 검증하지 않음", "default"
+        meta = f"최근 검증: {state}\n"
         if item.element_tag:
             meta += f"태그: {item.element_tag}\n"
         if item.found_window_title:
@@ -94,13 +244,19 @@ class ExplorerDataEditorMixin:
         if item.last_tested:
             meta += f"최근 테스트: {item.last_tested[:10]}\n"
 
-        self.txt_result.setPlainText(meta)
+        show_result(self.txt_result, meta, tone)
 
     def _add_new_item(self):
         """새 항목 추가 모드"""
+        self._stash_editor_draft()
         self._clear_editor()
-        self.input_name.setFocus()
         self.table.clearSelection()
+        # 같은 행을 다시 눌러도 편집기로 불러오도록 현재 행도 해제한다.
+        selection_model = self.table.selectionModel()
+        if selection_model is not None:
+            selection_model.clearCurrentIndex()
+        self.right_tabs.setCurrentIndex(0)
+        self.input_xpath.setFocus()
 
     def _clear_editor(self):
         self._editing_original_name = ""
@@ -113,7 +269,7 @@ class ExplorerDataEditorMixin:
         self.input_desc.clear()
         self.input_xpath.clear()
         self.input_css.clear()
-        self.txt_result.clear()
+        show_result(self.txt_result, "")
         self.input_tags.clear()
         default_category = self.input_category.findData("common")
         if default_category >= 0:
@@ -127,7 +283,12 @@ class ExplorerDataEditorMixin:
         xpath = self.input_xpath.toPlainText().strip()
 
         if not name or not xpath:
-            self._show_toast("이름과 XPath는 필수입니다.", "warning")
+            missing = self.input_xpath if not xpath else self.input_name
+            self._show_toast(
+                "XPath를 입력하세요." if not xpath else "이름을 입력하세요.", "warning"
+            )
+            if hasattr(missing, "setFocus"):
+                missing.setFocus()
             return
 
         original_name = str(getattr(self, "_editing_original_name", "") or "").strip()
@@ -260,6 +421,8 @@ class ExplorerDataEditorMixin:
         self._update_undo_redo_actions()
         self.history_manager.sync_current_state(self.config.items)
         self._editing_original_name = name
+        self._discard_editor_draft(original_name)
+        self._discard_editor_draft(name)
         self._autosave_snapshot()
         self._show_toast(f"'{name}' 저장 완료", "success")
 
@@ -269,7 +432,7 @@ class ExplorerDataEditorMixin:
             QMessageBox.question(
                 self,
                 "삭제",
-                f"'{name}' 항목을 삭제하시겠습니까?",
+                f"'{name}' 항목을 삭제할까요?\n실행 취소(Ctrl+Z)로 되돌릴 수 있습니다.",
                 QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
             )
             == QMessageBox.StandardButton.Yes
@@ -279,6 +442,7 @@ class ExplorerDataEditorMixin:
                 self.config.items, "delete", name, f"{name} 항목 삭제"
             )
             self.config.remove_item(name)
+            self._discard_editor_draft(name)
             self._table_data_dirty = True
             self._filter_options_dirty = True
             self._refresh_table(refresh_filters=True)
@@ -305,6 +469,8 @@ class ExplorerDataEditorMixin:
             if clipboard is not None:
                 clipboard.setText(xpath)
             self._show_toast("XPath 복사됨", "success", 1500)
+        else:
+            self._show_toast("복사할 XPath가 없습니다.", "warning")
 
     def _copy_css(self):
         css = self.input_css.text().strip()
@@ -313,23 +479,34 @@ class ExplorerDataEditorMixin:
             if clipboard is not None:
                 clipboard.setText(css)
             self._show_toast("CSS 복사됨", "success", 1500)
+        else:
+            self._show_toast("복사할 CSS 선택자가 없습니다.", "warning")
 
     def _show_context_menu(self, pos):
         index = self.table.indexAt(pos)
-        if index.isValid():
-            self.table.selectRow(index.row())
+        if not index.isValid():
+            return
+        self.table.selectRow(index.row())
+        item = self._get_current_table_item()
+        if item is None:
+            return
 
         menu = QMenu(self)
 
-        edit_action = QAction("✏️ 편집", self)
-        edit_action.triggered.connect(self._on_item_selected)
-        menu.addAction(edit_action)
-
-        copy_action = QAction("📋 XPath 복사", self)
+        copy_action = QAction(icon("copy"), "XPath 복사", menu)
         copy_action.triggered.connect(lambda: self._copy_from_table_context(0))
         menu.addAction(copy_action)
 
-        delete_action = QAction("🗑 삭제", self)
+        favorite_action = QAction(
+            icon("star"),
+            "즐겨찾기 해제" if item.is_favorite else "즐겨찾기 추가",
+            menu,
+        )
+        favorite_action.triggered.connect(lambda: self._toggle_favorite(item))
+        menu.addAction(favorite_action)
+
+        menu.addSeparator()
+        delete_action = QAction(icon("trash", tokens.ERROR), "삭제\tDel", menu)
         delete_action.triggered.connect(self._delete_selected)
         menu.addAction(delete_action)
 
@@ -353,17 +530,27 @@ class ExplorerDataEditorMixin:
 
     def _show_shortcuts(self):
         shortcuts = [
-            ("Ctrl+N", "새 설정"),
+            ("Ctrl+N", "새 설정 (목록 초기화)"),
             ("Ctrl+O", "설정 열기"),
             ("Ctrl+S", "설정 저장"),
+            ("Ctrl+Shift+N", "새 항목 작성"),
+            ("Ctrl+Enter", "편집한 항목을 목록에 저장"),
+            ("Delete", "선택한 항목 삭제 (목록)"),
+            ("Ctrl+Z / Ctrl+Y", "실행 취소 / 다시 실행"),
+            ("Ctrl+F", "목록 검색"),
+            ("Ctrl+L", "주소 입력"),
             ("Ctrl+T", "현재 XPath 테스트"),
-            ("Ctrl+H", "XPath 히스토리"),
             ("F5", "전체 유효성 검사"),
-            ("Ctrl++", "폰트 크게"),
-            ("Ctrl+-", "폰트 작게"),
+            ("Esc", "진행 중인 검증/배치 취소"),
+            ("Ctrl+H", "XPath 히스토리"),
+            ("Ctrl++ / Ctrl+- / Ctrl+0", "글꼴 크게 / 작게 / 초기화"),
         ]
-        msg = "\n".join([f"{k}: {v}" for k, v in shortcuts])
-        QMessageBox.information(self, "단축키 목록", msg)
+        rows = "".join(
+            f"<tr><td style='padding:3px 24px 3px 0'><b>{key}</b></td>"
+            f"<td style='padding:3px 0'>{label}</td></tr>"
+            for key, label in shortcuts
+        )
+        QMessageBox.information(self, "단축키 목록", f"<table>{rows}</table>")
 
     def _show_about(self):
         QMessageBox.about(

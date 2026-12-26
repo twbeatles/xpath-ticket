@@ -2,11 +2,12 @@
 # pyright: reportAttributeAccessIssue=false, reportCallIssue=false, reportArgumentType=false
 """XPath Explorer mixin module (auto-split from legacy main file)."""
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import QEvent, QSize
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QCheckBox,
     QFormLayout,
+    QFrame,
     QGroupBox,
     QHBoxLayout,
     QHeaderView,
@@ -14,8 +15,8 @@ from PySide6.QtWidgets import (
     QLineEdit,
     QMenu,
     QPlainTextEdit,
-    QPushButton,
     QScrollArea,
+    QStackedWidget,
     QTableWidget,
     QTabWidget,
     QTextEdit,
@@ -27,405 +28,410 @@ from PySide6.QtWidgets import (
 from xpath_explorer.core.constants import (
     CATEGORY_LABELS,
 )
-from xpath_explorer.ui.widgets import NoWheelComboBox
+from xpath_explorer.ui.components.helpers import (
+    make_button,
+    make_icon_button,
+    prepare_table,
+    repolish,
+)
+from xpath_explorer.ui.widgets import EmptyStateWidget, NoWheelComboBox
+
+
+class _ScrollPage(QScrollArea):
+    """기본 글꼴에서는 가로 스크롤이 생기지 않도록 내용의 최소 폭을 요구한다."""
+
+    # 큰 글꼴에서 창이 화면보다 커지지 않게 하는 상한. 넘치면 스크롤한다.
+    MAX_REQUIRED_WIDTH = 470
+
+    def minimumSizeHint(self) -> QSize:
+        hint = super().minimumSizeHint()
+        page = self.widget()
+        if page is None:
+            return hint
+        bar = self.verticalScrollBar().sizeHint().width()
+        needed = page.minimumSizeHint().width() + bar
+        return QSize(min(needed, self.MAX_REQUIRED_WIDTH), hint.height())
+
+    def eventFilter(self, watched, event):
+        if event.type() == QEvent.Type.LayoutRequest:
+            self.updateGeometry()
+        return super().eventFilter(watched, event)
+
+
+def _scroll_page(content: QWidget) -> QScrollArea:
+    area = _ScrollPage()
+    area.setWidgetResizable(True)
+    area.setFrameShape(QFrame.Shape.NoFrame)
+    area.setWidget(content)
+    return area
 
 
 class ExplorerUIEditorPanelMixin:
     def _create_editor_panel(self):
-        """편집기 패널 - v3.4: 탭 구조 및 휠 스크롤 방지"""
+        """편집기 / 자동 탐색 탭."""
         layout = QVBoxLayout(self.right_panel)
-        layout.setContentsMargins(10, 0, 0, 0)
+        layout.setContentsMargins(0, 0, 0, 0)
 
-        # 탭 위젯 생성
         self.right_tabs = QTabWidget()
         self.right_tabs.setDocumentMode(True)
+        self.right_tabs.addTab(self._create_editor_tab(), "편집기")
+        self.right_tabs.addTab(self._create_scan_tab(), "자동 탐색")
+        layout.addWidget(self.right_tabs)
 
-        # =====================================================================
-        # 탭 1: 편집기
-        # =====================================================================
-        editor_tab = QWidget()
-        editor_scroll = QScrollArea()
-        editor_scroll.setWidgetResizable(True)
-        editor_scroll.setHorizontalScrollBarPolicy(
-            Qt.ScrollBarPolicy.ScrollBarAlwaysOff
+    # ------------------------------------------------------------------
+    # 편집기 탭: 요소 선택 -> 선택자 확인/검증 -> 항목 정보 -> 저장
+    # ------------------------------------------------------------------
+    def _create_editor_tab(self) -> QWidget:
+        content = QWidget()
+        content_layout = QVBoxLayout(content)
+        content_layout.setContentsMargins(0, 8, 8, 8)
+        content_layout.setSpacing(8)
+        content_layout.addWidget(self._create_picker_section())
+        content_layout.addWidget(self._create_selector_section())
+        content_layout.addWidget(self._create_details_section())
+        content_layout.addStretch()
+
+        tab = QWidget()
+        tab_layout = QVBoxLayout(tab)
+        tab_layout.setContentsMargins(0, 0, 0, 0)
+        tab_layout.setSpacing(0)
+        self.editor_scroll = _scroll_page(content)
+        tab_layout.addWidget(self.editor_scroll, 1)
+
+        # 저장은 스크롤 위치와 관계없이 항상 보이게 한다.
+        footer = QFrame()
+        footer.setObjectName("footer")
+        footer_layout = QHBoxLayout(footer)
+        footer_layout.setContentsMargins(0, 8, 8, 0)
+        footer_layout.addStretch()
+        btn_clear = make_button("비우기", tooltip="편집기를 비우고 새 항목 작성")
+        btn_clear.clicked.connect(self._add_new_item)
+        footer_layout.addWidget(btn_clear)
+        self.btn_save = make_button(
+            "목록에 저장", "save", "primary", "편집한 내용을 목록에 저장 (Ctrl+Enter)"
         )
-        editor_scroll.setStyleSheet("""
-            QScrollArea {
-                border: none;
-                background: transparent;
-            }
-            QScrollArea > QWidget > QWidget {
-                background: transparent;
-            }
-        """)
+        self.btn_save.clicked.connect(self._save_item)
+        footer_layout.addWidget(self.btn_save)
+        tab_layout.addWidget(footer)
+        return tab
 
-        editor_content = QWidget()
-        editor_layout = QVBoxLayout(editor_content)
-        editor_layout.setContentsMargins(5, 10, 5, 10)
-        editor_layout.setSpacing(10)
+    def _create_picker_section(self) -> QGroupBox:
+        group = QGroupBox("요소 선택기")
+        layout = QVBoxLayout(group)
+        layout.setSpacing(8)
 
-        # 1. 요소 선택기 (크게 강조)
-        group_picker = QGroupBox("요소 선택기")
-        picker_layout = QVBoxLayout()
-
-        btn_picker = QPushButton("🎯 요소 선택 시작")
-        btn_picker.setObjectName("picker")
-        btn_picker.setCursor(Qt.CursorShape.PointingHandCursor)
-        btn_picker.setToolTip("브라우저에서 요소를 직접 클릭하여 XPath를 추출합니다.")
+        btn_picker = make_button(
+            "요소 선택 시작",
+            "target",
+            "picker",
+            "브라우저에서 요소를 직접 클릭하여 XPath를 추출합니다.",
+        )
         btn_picker.clicked.connect(self._start_picker)
-        picker_layout.addWidget(btn_picker)
+        layout.addWidget(btn_picker)
 
-        # 오버레이 모드 체크박스
-        self.chk_overlay = QCheckBox("오버레이 모드 (클릭 방지)")
+        row = QHBoxLayout()
+        self.chk_overlay = QCheckBox("클릭 방지 오버레이")
         self.chk_overlay.setToolTip(
             "체크 시 웹페이지의 버튼이 클릭되지 않고 선택만 됩니다. 해제하면 페이지 클릭이 그대로 전달됩니다."
         )
         self.chk_overlay.setChecked(True)
-        picker_layout.addWidget(self.chk_overlay)
+        row.addWidget(self.chk_overlay)
+        row.addStretch()
 
-        picker_action_row = QHBoxLayout()
-        self.btn_picker_lock = QPushButton("📌 현재 요소 고정")
-        self.btn_picker_lock.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.btn_picker_lock.setToolTip(
-            "브라우저에서 마우스를 올린 요소를 즉시 고정합니다."
+        self.btn_picker_lock = make_button(
+            "요소 고정", "pin", tooltip="브라우저에서 마우스를 올린 요소를 고정합니다."
         )
         self.btn_picker_lock.clicked.connect(self._force_lock_picker)
-        self.btn_picker_lock.setEnabled(False)
-        picker_action_row.addWidget(self.btn_picker_lock)
-
-        self.btn_picker_unlock = QPushButton("🔓 고정 해제")
-        self.btn_picker_unlock.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.btn_picker_unlock.setToolTip(
-            "현재 고정된 요소를 해제하고 선택 모드로 돌아갑니다."
+        self.btn_picker_unlock = make_button(
+            "고정 해제",
+            "unlock",
+            tooltip="고정된 요소를 해제하고 선택 모드로 돌아갑니다.",
         )
         self.btn_picker_unlock.clicked.connect(self._force_unlock_picker)
-        self.btn_picker_unlock.setEnabled(False)
-        picker_action_row.addWidget(self.btn_picker_unlock)
-        picker_layout.addLayout(picker_action_row)
+        for button in (self.btn_picker_lock, self.btn_picker_unlock):
+            button.setEnabled(False)
+            row.addWidget(button)
+        layout.addLayout(row)
+        return group
 
-        group_picker.setLayout(picker_layout)
-        editor_layout.addWidget(group_picker)
+    def _create_selector_section(self) -> QGroupBox:
+        group = QGroupBox("선택자")
+        layout = QVBoxLayout(group)
+        layout.setSpacing(6)
 
-        # 2. 상세 편집
-        group_edit = QGroupBox("상세 편집")
-        form_layout = QFormLayout()
-        form_layout.setSpacing(10)
+        xpath_header = QHBoxLayout()
+        lbl_xpath = QLabel("XPath")
+        xpath_header.addWidget(lbl_xpath)
+        xpath_header.addStretch()
+        self.lbl_live_preview = QLabel("매칭 -")
+        self.lbl_live_preview.setProperty("tone", "muted")
+        self.lbl_live_preview.setToolTip("입력 중인 XPath와 일치하는 요소 수")
+        xpath_header.addWidget(self.lbl_live_preview)
+        layout.addLayout(xpath_header)
+
+        xpath_row = QHBoxLayout()
+        self.input_xpath = QPlainTextEdit()
+        self.input_xpath.setObjectName("code")
+        self.input_xpath.setAccessibleName("XPath")
+        self.input_xpath.setTabChangesFocus(True)
+        self.input_xpath.setPlaceholderText("//div[@id='example']")
+        self.input_xpath.textChanged.connect(self._on_xpath_text_changed)
+        lbl_xpath.setBuddy(self.input_xpath)
+        xpath_row.addWidget(self.input_xpath, 1)
+
+        xpath_buttons = QVBoxLayout()
+        xpath_buttons.setSpacing(2)
+        btn_copy_xpath = make_icon_button("copy", "XPath 복사")
+        btn_copy_xpath.clicked.connect(self._copy_xpath)
+        xpath_buttons.addWidget(btn_copy_xpath)
+        self.btn_alternatives = make_icon_button("bulb", "XPath 대안 제안")
+        self.btn_alternatives.clicked.connect(self._show_xpath_alternatives)
+        xpath_buttons.addWidget(self.btn_alternatives)
+        xpath_buttons.addStretch()
+        xpath_row.addLayout(xpath_buttons)
+        layout.addLayout(xpath_row)
+
+        lbl_css = QLabel("CSS 선택자")
+        layout.addWidget(lbl_css)
+        css_row = QHBoxLayout()
+        self.input_css = QLineEdit()
+        self.input_css.setPlaceholderText("#example .cls")
+        self.input_css.setAccessibleName("CSS 선택자")
+        lbl_css.setBuddy(self.input_css)
+        css_row.addWidget(self.input_css, 1)
+        btn_copy_css = make_icon_button("copy", "CSS 선택자 복사")
+        btn_copy_css.clicked.connect(self._copy_css)
+        css_row.addWidget(btn_copy_css)
+        layout.addLayout(css_row)
+
+        action_row = QHBoxLayout()
+        self.btn_test = make_button(
+            "검증",
+            "check",
+            tooltip="현재 입력된 XPath가 브라우저에서 올바르게 동작하는지 확인합니다. (Ctrl+T)",
+        )
+        self.btn_test.clicked.connect(self._test_xpath)
+        self.btn_highlight = make_button(
+            "하이라이트", tooltip="브라우저에서 요소의 테두리를 강조합니다."
+        )
+        self.btn_highlight.clicked.connect(self._highlight_xpath)
+        self.btn_click = make_button(
+            "클릭 테스트",
+            tooltip="실제 브라우저에서 요소를 클릭합니다. 실행 전에 한 번 더 확인합니다.",
+        )
+        self.btn_click.clicked.connect(self._click_test_xpath)
+        for button in (self.btn_test, self.btn_highlight, self.btn_click):
+            action_row.addWidget(button)
+        action_row.addStretch()
+        layout.addLayout(action_row)
+
+        lbl_result = QLabel("검증 결과")
+        layout.addWidget(lbl_result)
+        self.txt_result = QTextEdit()
+        self.txt_result.setObjectName("code")
+        self.txt_result.setReadOnly(True)
+        self.txt_result.setTabChangesFocus(True)
+        self.txt_result.setAccessibleName("검증 결과")
+        self.txt_result.setPlaceholderText(
+            "검증하면 태그, 텍스트, 창, 프레임이 표시됩니다."
+        )
+        lbl_result.setBuddy(self.txt_result)
+        layout.addWidget(self.txt_result)
+        return group
+
+    def _create_details_section(self) -> QGroupBox:
+        group = QGroupBox("항목 정보")
+        form = QFormLayout(group)
+        form.setSpacing(8)
+        form.setRowWrapPolicy(QFormLayout.RowWrapPolicy.WrapLongRows)
+        form.setFieldGrowthPolicy(QFormLayout.FieldGrowthPolicy.ExpandingFieldsGrow)
 
         self.input_name = QLineEdit()
         self.input_name.setPlaceholderText("예: 로그인_버튼")
-        form_layout.addRow(QLabel("이름:"), self.input_name)
+        form.addRow("이름", self.input_name)
 
-        # 카테고리 (NoWheelComboBox 사용)
         self.input_category = NoWheelComboBox()
         self.input_category.setEditable(True)
         for value, label in CATEGORY_LABELS.items():
             self.input_category.addItem(label, value)
-        form_layout.addRow(QLabel("카테고리:"), self.input_category)
+        form.addRow("카테고리", self.input_category)
 
         self.input_desc = QLineEdit()
-        self.input_desc.setPlaceholderText("항목에 대한 설명")
-        form_layout.addRow(QLabel("설명:"), self.input_desc)
+        self.input_desc.setPlaceholderText("예: 메인 화면 상단 로그인 버튼")
+        form.addRow("설명", self.input_desc)
 
-        # v3.3: 태그 입력
         self.input_tags = QLineEdit()
-        self.input_tags.setPlaceholderText("태그 (콤마 구분, 예: 중요, 로그인, 필수)")
-        self.input_tags.setToolTip("여러 태그를 콤마(,)로 구분하여 입력하세요")
-        form_layout.addRow(QLabel("태그:"), self.input_tags)
+        self.input_tags.setPlaceholderText("쉼표로 구분 (예: 중요, 로그인)")
+        form.addRow("태그", self.input_tags)
+        return group
 
-        group_edit.setLayout(form_layout)
-        editor_layout.addWidget(group_edit)
+    # ------------------------------------------------------------------
+    # 자동 탐색 탭 (Playwright)
+    # ------------------------------------------------------------------
+    def _create_scan_tab(self) -> QWidget:
+        content = QWidget()
+        layout = QVBoxLayout(content)
+        layout.setContentsMargins(0, 8, 8, 8)
+        layout.setSpacing(8)
 
-        # 3. XPath & CSS
-        group_code = QGroupBox("선택자")
-        code_layout = QVBoxLayout()
-
-        # XPath
-        xpath_header = QHBoxLayout()
-        xpath_header.addWidget(QLabel("XPath:"))
-
-        # v4.0: 실시간 매칭 미리보기
-        self.lbl_live_preview = QLabel("🔍 매칭: -")
-        self.lbl_live_preview.setStyleSheet("color: #6c7086; font-size: 11px;")
-        self.lbl_live_preview.setToolTip("입력 중인 XPath에 매칭되는 요소 수")
-        xpath_header.addStretch()
-        xpath_header.addWidget(self.lbl_live_preview)
-        code_layout.addLayout(xpath_header)
-
-        xpath_row = QHBoxLayout()
-        self.input_xpath = QPlainTextEdit()
-        self.input_xpath.setMaximumHeight(60)
-        self.input_xpath.setPlaceholderText("//div[@id='example']")
-        # v4.0: 실시간 미리보기 연결
-        self.input_xpath.textChanged.connect(self._on_xpath_text_changed)
-        xpath_row.addWidget(self.input_xpath)
-
-        # XPath 버튼 그룹
-        xpath_btn_layout = QVBoxLayout()
-        xpath_btn_layout.setSpacing(4)
-
-        btn_copy_xpath = QPushButton("📋")
-        btn_copy_xpath.setObjectName("icon_btn")
-        btn_copy_xpath.setToolTip("XPath 복사")
-        btn_copy_xpath.clicked.connect(self._copy_xpath)
-        xpath_btn_layout.addWidget(btn_copy_xpath)
-
-        # v4.0: XPath 대안 제안 버튼
-        self.btn_alternatives = QPushButton("💡")
-        self.btn_alternatives.setObjectName("icon_btn")
-        self.btn_alternatives.setToolTip("XPath 대안 제안")
-        self.btn_alternatives.clicked.connect(self._show_xpath_alternatives)
-        xpath_btn_layout.addWidget(self.btn_alternatives)
-
-        xpath_row.addLayout(xpath_btn_layout)
-        code_layout.addLayout(xpath_row)
-
-        # CSS
-        code_layout.addWidget(QLabel("CSS 선택자:"))
-        css_row = QHBoxLayout()
-        self.input_css = QLineEdit()
-        self.input_css.setPlaceholderText("#example .cls")
-        css_row.addWidget(self.input_css)
-
-        # CSS 복사 버튼
-        btn_copy_css = QPushButton("📋")
-        btn_copy_css.setObjectName("icon_btn")
-        btn_copy_css.setToolTip("CSS 선택자 복사")
-        btn_copy_css.clicked.connect(self._copy_css)
-        css_row.addWidget(btn_copy_css)
-
-        code_layout.addLayout(css_row)
-
-        # 테스트 & 저장 버튼
-        btn_row = QHBoxLayout()
-
-        self.btn_test = QPushButton("검증")
-        self.btn_test.setObjectName("warning")
-        self.btn_test.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.btn_test.setToolTip(
-            "현재 입력된 XPath가 브라우저에서 올바르게 동작하는지 확인합니다. (Ctrl+T)"
-        )
-        self.btn_test.clicked.connect(self._test_xpath)
-        btn_row.addWidget(self.btn_test)
-
-        self.btn_highlight = QPushButton("하이라이트")
-        self.btn_highlight.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.btn_highlight.clicked.connect(self._highlight_xpath)
-        btn_row.addWidget(self.btn_highlight)
-
-        self.btn_click = QPushButton("클릭 테스트")
-        self.btn_click.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.btn_click.setToolTip(
-            "현재 입력된 XPath 요소를 실제 브라우저에서 클릭해봅니다."
-        )
-        self.btn_click.clicked.connect(self._click_test_xpath)
-        btn_row.addWidget(self.btn_click)
-
-        self.btn_save = QPushButton("목록에 저장")
-        self.btn_save.setObjectName("success")
-        self.btn_save.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.btn_save.clicked.connect(self._save_item)
-        btn_row.addWidget(self.btn_save)
-
-        code_layout.addLayout(btn_row)
-        group_code.setLayout(code_layout)
-        editor_layout.addWidget(group_code)
-
-        # 4. 검증 결과
-        group_result = QGroupBox("검증 결과")
-        result_layout = QVBoxLayout()
-
-        self.txt_result = QTextEdit()
-        self.txt_result.setReadOnly(True)
-        self.txt_result.setMaximumHeight(100)
-        self.txt_result.setStyleSheet(
-            "background-color: #181825; color: #a6e3a1; font-family: 'Consolas', monospace; border: 1px solid #45475a;"
-        )
-        result_layout.addWidget(self.txt_result)
-
-        group_result.setLayout(result_layout)
-        editor_layout.addWidget(group_result)
-
-        editor_layout.addStretch()
-
-        editor_scroll.setWidget(editor_content)
-        editor_tab_layout = QVBoxLayout(editor_tab)
-        editor_tab_layout.setContentsMargins(0, 0, 0, 0)
-        editor_tab_layout.addWidget(editor_scroll)
-
-        self.right_tabs.addTab(editor_tab, "📝 편집기")
-
-        # =====================================================================
-        # 탭 2: 자동 탐색 (Playwright) - v3.5: 스크롤 추가
-        # =====================================================================
-        scan_tab = QWidget()
-        scan_scroll = QScrollArea()
-        scan_scroll.setWidgetResizable(True)
-        scan_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
-        scan_scroll.setStyleSheet("""
-            QScrollArea {
-                border: none;
-                background: transparent;
-            }
-            QScrollArea > QWidget > QWidget {
-                background: transparent;
-            }
-        """)
-
-        scan_content = QWidget()
-        scan_inner_layout = QVBoxLayout(scan_content)
-        scan_inner_layout.setContentsMargins(10, 10, 10, 10)
-        scan_inner_layout.setSpacing(15)
-
-        # Playwright 상태 및 컨트롤
-        pw_status_group = QGroupBox("🎭 Playwright 브라우저")
-        pw_status_layout = QHBoxLayout()
-        pw_status_layout.setContentsMargins(12, 10, 12, 10)
-
+        group_browser = QGroupBox("Playwright 브라우저")
+        browser_row = QHBoxLayout(group_browser)
         self.lbl_pw_status = QLabel("● 미연결")
-        self.lbl_pw_status.setStyleSheet("color: #f38ba8; font-weight: bold;")
-        pw_status_layout.addWidget(self.lbl_pw_status)
-        pw_status_layout.addStretch()
-
-        self.btn_pw_toggle = QPushButton("▶ Playwright 시작")
-        self.btn_pw_toggle.setObjectName("primary")
-        self.btn_pw_toggle.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.lbl_pw_status.setProperty("tone", "muted")
+        browser_row.addWidget(self.lbl_pw_status)
+        browser_row.addStretch()
+        self.btn_pw_toggle = make_button("Playwright 시작")
         self.btn_pw_toggle.clicked.connect(self._toggle_playwright)
-        pw_status_layout.addWidget(self.btn_pw_toggle)
+        browser_row.addWidget(self.btn_pw_toggle)
+        layout.addWidget(group_browser)
 
-        pw_status_group.setLayout(pw_status_layout)
-        scan_inner_layout.addWidget(pw_status_group)
-
-        # 스캔 설정
-        scan_settings_group = QGroupBox("⚙️ 스캔 설정")
-        scan_settings_layout = QVBoxLayout()
-        scan_settings_layout.setContentsMargins(12, 10, 12, 10)
-        scan_settings_layout.setSpacing(12)
-
-        # 스캔 타입 선택
-        type_row = QHBoxLayout()
-        type_row.addWidget(QLabel("스캔 타입:"))
+        group_scan = QGroupBox("페이지 스캔")
+        scan_layout = QVBoxLayout(group_scan)
+        scan_layout.setSpacing(8)
+        form = QFormLayout()
+        form.setSpacing(8)
+        form.setFieldGrowthPolicy(QFormLayout.FieldGrowthPolicy.ExpandingFieldsGrow)
         self.combo_scan_type = NoWheelComboBox()
-        self.combo_scan_type.addItem("상호작용 요소", "interactive")
-        self.combo_scan_type.addItem("버튼", "button")
-        self.combo_scan_type.addItem("입력 필드", "input")
-        self.combo_scan_type.addItem("링크", "link")
-        self.combo_scan_type.addItem("폼", "form")
-        self.combo_scan_type.setToolTip(
-            "버튼, 링크, 입력 필드 등 상호작용 가능한 요소를 선택해 스캔합니다."
-        )
-        type_row.addWidget(self.combo_scan_type, 1)
-        scan_settings_layout.addLayout(type_row)
-
-        scope_row = QHBoxLayout()
-        scope_row.addWidget(QLabel("스캔 범위:"))
+        for label, value in (
+            ("상호작용 요소", "interactive"),
+            ("버튼", "button"),
+            ("입력 필드", "input"),
+            ("링크", "link"),
+            ("폼", "form"),
+        ):
+            self.combo_scan_type.addItem(label, value)
+        form.addRow("스캔 타입", self.combo_scan_type)
         self.combo_scan_scope = NoWheelComboBox()
-        self.combo_scan_scope.addItem("현재 프레임", "current_frame")
-        self.combo_scan_scope.addItem("현재 창 전체 프레임", "current_window_frames")
-        self.combo_scan_scope.addItem("모든 팝업/프레임", "all_pages_frames")
-        self.combo_scan_scope.setToolTip(
-            "Playwright 스캔 대상 창과 iframe 범위를 선택합니다."
-        )
-        scope_row.addWidget(self.combo_scan_scope, 1)
-        scan_settings_layout.addLayout(scope_row)
+        for label, value in (
+            ("현재 프레임", "current_frame"),
+            ("현재 창 전체 프레임", "current_window_frames"),
+            ("모든 팝업/프레임", "all_pages_frames"),
+        ):
+            self.combo_scan_scope.addItem(label, value)
+        form.addRow("스캔 범위", self.combo_scan_scope)
+        scan_layout.addLayout(form)
 
-        # 스캔 버튼
-        self.btn_scan = QPushButton("🔍 페이지 스캔")
-        self.btn_scan.setObjectName("warning")
-        self.btn_scan.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.btn_scan.setMinimumHeight(40)
-        self.btn_scan.clicked.connect(self._scan_page_elements)
-        scan_settings_layout.addWidget(self.btn_scan)
-
-        self.btn_copy_all_xpaths = QPushButton("📋 스캔 XPath 모두 복사")
-        self.btn_copy_all_xpaths.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.btn_copy_all_xpaths.setToolTip(
-            "스캔된 전체 XPath를 줄바꿈으로 이어 클립보드에 복사합니다."
-        )
-        self.btn_copy_all_xpaths.clicked.connect(self._copy_all_scanned_xpaths)
-        scan_settings_layout.addWidget(self.btn_copy_all_xpaths)
-
+        scan_row = QHBoxLayout()
         self.btn_scan_export_dom = QToolButton()
-        self.btn_scan_export_dom.setText("🧾 DOM 추출 (.htm)")
-        self.btn_scan_export_dom.setObjectName("primary")
-        self.btn_scan_export_dom.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_scan_export_dom.setText("DOM 추출 (.htm)")
+        self.btn_scan_export_dom.setObjectName("menu_button")
         self.btn_scan_export_dom.setToolTip("DOM 저장 범위 선택")
-        self.btn_scan_export_dom.setMinimumHeight(36)
         self.btn_scan_export_dom.setPopupMode(
             QToolButton.ToolButtonPopupMode.InstantPopup
         )
-        playwright_dom_menu = QMenu(self.btn_scan_export_dom)
-        playwright_dom_menu.addAction(
+        self.btn_scan_export_dom.setMenu(self._create_playwright_dom_menu())
+        scan_row.addWidget(self.btn_scan_export_dom)
+        scan_row.addStretch()
+        self.btn_scan = make_button("페이지 스캔", "search", "primary")
+        self.btn_scan.clicked.connect(self._scan_page_elements)
+        scan_row.addWidget(self.btn_scan)
+        scan_layout.addLayout(scan_row)
+        layout.addWidget(group_scan)
+
+        layout.addWidget(self._create_scan_results_section(), 1)
+        self._set_scan_controls_enabled(False)
+        return _scroll_page(content)
+
+    def _create_playwright_dom_menu(self) -> QMenu:
+        menu = QMenu(self.btn_scan_export_dom)
+        menu.addAction(
             "전체 DOM 저장",
             lambda: self._export_dom_playwright_htm(scope="all", include_frames=True),
         )
-        playwright_dom_menu.addAction(
+        menu.addAction(
             "현재 창 DOM 저장",
             lambda: self._export_dom_playwright_htm(
                 scope="current", include_frames=False
             ),
         )
-        playwright_dom_menu.addAction(
+        menu.addAction(
             "현재 창 + iframe DOM 저장",
             lambda: self._export_dom_playwright_htm(
                 scope="current", include_frames=True
             ),
         )
-        playwright_dom_menu.addAction(
+        menu.addAction(
             "분석용 번들 저장 (.zip)",
             lambda: self._export_dom_bundle_playwright(
                 scope="all", include_frames=True
             ),
         )
-        self.btn_scan_export_dom.setMenu(playwright_dom_menu)
-        scan_settings_layout.addWidget(self.btn_scan_export_dom)
+        return menu
 
-        scan_settings_group.setLayout(scan_settings_layout)
-        scan_inner_layout.addWidget(scan_settings_group)
-
-        # 스캔 결과 테이블
-        results_group = QGroupBox("📋 스캔 결과")
-        results_layout = QVBoxLayout()
-        results_layout.setContentsMargins(12, 10, 12, 10)
+    def _create_scan_results_section(self) -> QGroupBox:
+        group = QGroupBox("스캔 결과")
+        layout = QVBoxLayout(group)
 
         self.table_scan_results = QTableWidget()
+        self.table_scan_results.setAccessibleName("스캔 결과")
         self.table_scan_results.setColumnCount(6)
         self.table_scan_results.setHorizontalHeaderLabels(
-            ["XPath", "태그", "텍스트", "프레임", "창", "사용"]
+            ["XPath", "태그", "텍스트", "프레임", "창", ""]
+        )
+        prepare_table(self.table_scan_results)
+        self.table_scan_results.setSelectionMode(
+            QAbstractItemView.SelectionMode.SingleSelection
         )
         scan_hh = self.table_scan_results.horizontalHeader()
         if scan_hh is not None:
             scan_hh.setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
-        self.table_scan_results.setColumnWidth(1, 60)
-        self.table_scan_results.setColumnWidth(2, 120)
-        self.table_scan_results.setColumnWidth(3, 100)
-        self.table_scan_results.setColumnWidth(4, 120)
-        self.table_scan_results.setColumnWidth(5, 60)
-        scan_vh = self.table_scan_results.verticalHeader()
-        if scan_vh is not None:
-            scan_vh.setVisible(False)
-        self.table_scan_results.setSelectionBehavior(
-            QAbstractItemView.SelectionBehavior.SelectRows
+            scan_hh.setSectionResizeMode(5, QHeaderView.ResizeMode.ResizeToContents)
+            scan_hh.setMinimumSectionSize(48)
+        for column, width in ((1, 56), (2, 100), (3, 72), (4, 80)):
+            self.table_scan_results.setColumnWidth(column, width)
+
+        self.scan_empty_state = EmptyStateWidget(
+            "아직 스캔한 요소가 없습니다",
+            "Playwright를 시작하고 대상 페이지를 연 뒤 '페이지 스캔'을 누르세요.",
         )
-        self.table_scan_results.setAlternatingRowColors(True)
-        self.table_scan_results.setMinimumHeight(200)
-        results_layout.addWidget(self.table_scan_results)
+        self.scan_stack = QStackedWidget()
+        self.scan_stack.setMinimumHeight(220)
+        self.scan_stack.addWidget(self.scan_empty_state)
+        self.scan_stack.addWidget(self.table_scan_results)
+        layout.addWidget(self.scan_stack, 1)
 
-        # 스캔 결과 요약
+        footer = QHBoxLayout()
         self.lbl_scan_summary = QLabel("스캔된 요소: 0개")
-        self.lbl_scan_summary.setAlignment(Qt.AlignmentFlag.AlignRight)
-        self.lbl_scan_summary.setStyleSheet("color: #6c7086; font-size: 11px;")
-        results_layout.addWidget(self.lbl_scan_summary)
+        self.lbl_scan_summary.setObjectName("info_label")
+        footer.addWidget(self.lbl_scan_summary)
+        footer.addStretch()
+        self.btn_copy_all_xpaths = make_button(
+            "스캔 XPath 모두 복사",
+            "copy",
+            tooltip="스캔된 전체 XPath를 줄바꿈으로 이어 클립보드에 복사합니다.",
+        )
+        self.btn_copy_all_xpaths.setEnabled(False)
+        self.btn_copy_all_xpaths.clicked.connect(self._copy_all_scanned_xpaths)
+        footer.addWidget(self.btn_copy_all_xpaths)
+        layout.addLayout(footer)
+        return group
 
-        results_group.setLayout(results_layout)
-        scan_inner_layout.addWidget(results_group)
+    def _set_scan_controls_enabled(self, connected: bool):
+        for name in ("btn_scan", "btn_scan_export_dom"):
+            widget = getattr(self, name, None)
+            if widget is not None:
+                widget.setEnabled(connected)
+        toggle = getattr(self, "btn_pw_toggle", None)
+        if toggle is not None and hasattr(toggle, "setObjectName"):
+            # 연결 전에는 시작, 연결 후에는 스캔이 주 동작이다.
+            toggle.setObjectName("" if connected else "primary")
+            repolish(toggle)
 
-        scan_inner_layout.addStretch()
+    def _show_scan_results(self, count: int):
+        """스캔 결과 유무에 맞춰 표와 안내 화면을 전환한다."""
+        self.btn_copy_all_xpaths.setEnabled(count > 0)
+        if count > 0:
+            self.scan_stack.setCurrentIndex(1)
+            return
+        self.scan_empty_state.set_content(
+            "일치하는 요소가 없습니다",
+            "스캔 타입이나 범위를 넓히거나, 페이지 로딩이 끝난 뒤 다시 스캔하세요.",
+        )
+        self.scan_stack.setCurrentIndex(0)
 
-        scan_scroll.setWidget(scan_content)
-        scan_tab_layout = QVBoxLayout(scan_tab)
-        scan_tab_layout.setContentsMargins(0, 0, 0, 0)
-        scan_tab_layout.addWidget(scan_scroll)
-
-        self.right_tabs.addTab(scan_tab, "🔍 자동 탐색")
-
-        layout.addWidget(self.right_tabs)
+    def _fit_editor_to_font(self):
+        """글꼴 크기에 맞춰 여러 줄 입력창의 높이를 정한다."""
+        self.input_xpath.ensurePolished()
+        line = self.input_xpath.fontMetrics().lineSpacing()
+        self.input_xpath.setFixedHeight(line * 3 + 18)
+        self.txt_result.setFixedHeight(line * 5 + 18)

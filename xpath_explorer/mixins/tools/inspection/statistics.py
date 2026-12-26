@@ -3,8 +3,6 @@
 """XPath Explorer mixin module (auto-split from legacy main file)."""
 
 from xpath_explorer.qt_compat import (
-    QAbstractItemView,
-    QColor,
     QComboBox,
     QDialog,
     QHBoxLayout,
@@ -12,9 +10,8 @@ from xpath_explorer.qt_compat import (
     QLabel,
     QLineEdit,
     QListWidget,
-    QPushButton,
+    QMessageBox,
     QSpinBox,
-    Qt,
     QTableWidget,
     QTableWidgetItem,
     QTabWidget,
@@ -22,13 +19,20 @@ from xpath_explorer.qt_compat import (
     QVBoxLayout,
     QWidget,
 )
+from xpath_explorer.ui.components.helpers import (
+    dialog_footer,
+    make_button,
+    prepare_table,
+    result_item,
+    tone_color,
+)
 
 
 class StatisticsInspectionMixin:
     def _show_statistics(self):
         """통계 대시보드"""
         dialog = QDialog(self)
-        dialog.setWindowTitle("📈 테스트 통계")
+        dialog.setWindowTitle("테스트 통계")
         dialog.resize(700, 500)
 
         layout = QVBoxLayout(dialog)
@@ -36,12 +40,12 @@ class StatisticsInspectionMixin:
         # 전체 요약
         summary = self.stats_manager.get_summary()
         summary_text = (
-            f"총 항목: {summary['total_items']}개 | "
-            f"총 테스트: {summary['total_tests']}회 | "
+            f"총 항목: {summary['total_items']}개 · "
+            f"총 테스트: {summary['total_tests']}회 · "
             f"평균 성공률: {summary['average_success_rate']:.1f}%"
         )
         lbl_summary = QLabel(summary_text)
-        lbl_summary.setStyleSheet("font-size: 15px; font-weight: bold; padding: 10px;")
+        lbl_summary.setObjectName("summary")
         layout.addWidget(lbl_summary)
 
         # 탭 위젯
@@ -54,6 +58,7 @@ class StatisticsInspectionMixin:
         table = QTableWidget()
         table.setColumnCount(5)
         table.setHorizontalHeaderLabels(["이름", "총 테스트", "성공", "실패", "성공률"])
+        prepare_table(table)
         stats_hh = table.horizontalHeader()
         if stats_hh is not None:
             stats_hh.setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
@@ -71,9 +76,9 @@ class StatisticsInspectionMixin:
 
                 rate_item = QTableWidgetItem(f"{item.success_rate:.0f}%")
                 if item.success_rate >= 80:
-                    rate_item.setForeground(QColor("#a6e3a1"))
+                    rate_item.setForeground(tone_color("success"))
                 elif item.success_rate < 50:
-                    rate_item.setForeground(QColor("#f38ba8"))
+                    rate_item.setForeground(tone_color("error"))
                 table.setItem(row, 4, rate_item)
 
         tab_items_layout.addWidget(table)
@@ -88,54 +93,58 @@ class StatisticsInspectionMixin:
             list_unstable = QListWidget()
             for stat in unstable_items:
                 list_unstable.addItem(
-                    f"❌ {stat.name} - 성공률: {stat.success_rate:.0f}% ({stat.total_tests}회)"
+                    f"{stat.name}: 성공률 {stat.success_rate:.0f}% ({stat.total_tests}회)"
                 )
             tab_unstable_layout.addWidget(list_unstable)
         else:
-            tab_unstable_layout.addWidget(QLabel("불안정한 항목이 없습니다. 👍"))
+            tab_unstable_layout.addWidget(
+                QLabel("성공률이 80%보다 낮은 항목이 없습니다.")
+            )
 
         tabs.addTab(tab_unstable, "불안정 항목")
 
         layout.addWidget(tabs)
 
         # 버튼
-        btn_layout = QHBoxLayout()
-
-        btn_clear = QPushButton("🗑 통계 초기화")
-        btn_clear.clicked.connect(
-            lambda: (
-                self.stats_manager.clear_statistics(),
-                self._show_toast("통계가 초기화되었습니다.", "success"),
-                dialog.reject(),
+        def clear_statistics():
+            choice = QMessageBox.question(
+                dialog,
+                "통계 초기화",
+                "모든 테스트 통계와 검증 히스토리를 지울까요?\n되돌릴 수 없습니다.",
+                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                QMessageBox.StandardButton.No,
             )
-        )
-        btn_layout.addWidget(btn_clear)
+            if choice != QMessageBox.StandardButton.Yes:
+                return
+            self.stats_manager.clear_statistics()
+            self._show_toast("통계가 초기화되었습니다.", "success")
+            dialog.reject()
 
-        btn_close = QPushButton("닫기")
+        btn_clear = make_button("통계 초기화", "trash", "danger")
+        btn_clear.clicked.connect(clear_statistics)
+        btn_close = make_button("닫기")
         btn_close.clicked.connect(dialog.reject)
-        btn_layout.addWidget(btn_close)
-
-        layout.addLayout(btn_layout)
+        layout.addLayout(dialog_footer(btn_close, left=[btn_clear]))
 
         dialog.exec()
 
     def _show_validation_history_panel(self):
         """최근 검증 결과를 실시간으로 보여주는 히스토리 패널."""
         dialog = QDialog(self)
-        dialog.setWindowTitle("🕒 실시간 검증 히스토리")
+        dialog.setWindowTitle("실시간 검증 히스토리")
         dialog.resize(980, 580)
 
         layout = QVBoxLayout(dialog)
         layout.setSpacing(10)
 
         filter_row = QHBoxLayout()
-        filter_row.addWidget(QLabel("상태:"))
+        filter_row.addWidget(QLabel("상태"))
         combo_status = QComboBox()
         combo_status.addItem("전체", "all")
         combo_status.addItem("성공만", "success")
         combo_status.addItem("실패만", "failed")
         filter_row.addWidget(combo_status)
-        filter_row.addWidget(QLabel("이름 필터:"))
+        filter_row.addWidget(QLabel("이름"))
         input_name = QLineEdit()
         input_name.setPlaceholderText("항목명 포함 검색")
         filter_row.addWidget(input_name, 1)
@@ -162,14 +171,11 @@ class StatisticsInspectionMixin:
             table_hh.setSectionResizeMode(3, QHeaderView.ResizeMode.ResizeToContents)
             table_hh.setSectionResizeMode(4, QHeaderView.ResizeMode.ResizeToContents)
             table_hh.setSectionResizeMode(5, QHeaderView.ResizeMode.Stretch)
-        table_vh = table.verticalHeader()
-        if table_vh is not None:
-            table_vh.setVisible(False)
-        table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
+        prepare_table(table)
         layout.addWidget(table, 1)
 
         lbl_summary = QLabel("")
-        lbl_summary.setStyleSheet("color: #6c7086;")
+        lbl_summary.setObjectName("info_label")
         layout.addWidget(lbl_summary)
 
         def refresh_view():
@@ -198,22 +204,20 @@ class StatisticsInspectionMixin:
                 xpath_item = QTableWidgetItem(record.xpath)
                 xpath_item.setToolTip(record.xpath)
                 table.setItem(row, 2, xpath_item)
-                status_item = QTableWidgetItem("✅" if record.success else "❌")
-                status_item.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
-                table.setItem(row, 3, status_item)
+                table.setItem(row, 3, result_item(record.success))
                 table.setItem(row, 4, QTableWidgetItem(record.frame_path or "main"))
                 table.setItem(
                     row,
                     5,
                     QTableWidgetItem(
-                        record.error_msg or ("Found" if record.success else "")
+                        record.error_msg or ("찾음" if record.success else "")
                     ),
                 )
 
             success_count = sum(1 for r in filtered if r.success)
             fail_count = len(filtered) - success_count
             lbl_summary.setText(
-                f"표시 {len(filtered)}건 | 성공 {success_count}건 | 실패 {fail_count}건"
+                f"표시 {len(filtered)}건 · 성공 {success_count}건 · 실패 {fail_count}건"
             )
 
         timer = QTimer(dialog)
@@ -226,14 +230,10 @@ class StatisticsInspectionMixin:
         spin_limit.valueChanged.connect(lambda _=None: refresh_view())
         refresh_view()
 
-        btn_row = QHBoxLayout()
-        btn_refresh = QPushButton("↻ 새로고침")
+        btn_refresh = make_button("새로고침", "refresh")
         btn_refresh.clicked.connect(refresh_view)
-        btn_row.addWidget(btn_refresh)
-        btn_row.addStretch()
-        btn_close = QPushButton("닫기")
+        btn_close = make_button("닫기")
         btn_close.clicked.connect(dialog.reject)
-        btn_row.addWidget(btn_close)
-        layout.addLayout(btn_row)
+        layout.addLayout(dialog_footer(btn_close, left=[btn_refresh]))
 
         dialog.exec()

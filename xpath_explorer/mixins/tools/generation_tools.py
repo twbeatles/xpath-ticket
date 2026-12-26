@@ -12,7 +12,6 @@ from xpath_explorer.core.paths import atomic_write_text
 from xpath_explorer.qt_compat import (
     QAbstractItemView,
     QApplication,
-    QColor,
     QComboBox,
     QDialog,
     QFileDialog,
@@ -21,13 +20,19 @@ from xpath_explorer.qt_compat import (
     QLabel,
     QLineEdit,
     QPlainTextEdit,
-    QPushButton,
     Qt,
     QTableWidget,
     QTableWidgetItem,
     QVBoxLayout,
 )
 from xpath_explorer.tools.codegen import CodeTemplate, XPathTemplate
+from xpath_explorer.ui.components.helpers import (
+    dialog_footer,
+    make_button,
+    prepare_table,
+    set_row_button,
+    tone_color,
+)
 
 
 class ExplorerGenerationToolsMixin:
@@ -44,7 +49,7 @@ class ExplorerGenerationToolsMixin:
         layout = QVBoxLayout(dialog)
 
         # 템플릿 선택
-        layout.addWidget(QLabel("코드 템플릿:"))
+        layout.addWidget(QLabel("코드 템플릿"))
         combo_template = QComboBox()
         combo_template.addItems(
             ["Selenium (파이썬)", "Playwright (파이썬)", "PyAutoGUI"]
@@ -52,12 +57,11 @@ class ExplorerGenerationToolsMixin:
         layout.addWidget(combo_template)
 
         # 코드 미리보기
-        layout.addWidget(QLabel("생성된 코드:"))
+        layout.addWidget(QLabel("생성된 코드"))
         txt_code = QPlainTextEdit()
         txt_code.setReadOnly(True)
-        txt_code.setStyleSheet(
-            "font-family: 'Consolas', monospace; background-color: #181825;"
-        )
+        txt_code.setObjectName("code")
+        txt_code.setAccessibleName("생성된 코드")
         layout.addWidget(txt_code)
 
         def generate_code():
@@ -81,9 +85,7 @@ class ExplorerGenerationToolsMixin:
         generate_code()  # 초기 생성
 
         # 버튼
-        btn_layout = QHBoxLayout()
-
-        btn_copy = QPushButton("📋 복사")
+        btn_copy = make_button("복사", "copy")
 
         def copy_code():
             clipboard = QApplication.clipboard()
@@ -92,32 +94,32 @@ class ExplorerGenerationToolsMixin:
             self._show_toast("코드가 클립보드에 복사되었습니다.", "success")
 
         btn_copy.clicked.connect(copy_code)
-        btn_layout.addWidget(btn_copy)
 
-        btn_save = QPushButton("💾 파일로 저장")
+        btn_save = make_button("파일로 저장", "save", "primary")
 
         def save_code():
             fname, _ = QFileDialog.getSaveFileName(
                 dialog, "코드 저장", "macro_script", "파이썬 파일 (*.py)"
             )
             if fname:
-                atomic_write_text(Path(fname), txt_code.toPlainText())
+                try:
+                    atomic_write_text(Path(fname), txt_code.toPlainText())
+                except OSError as e:
+                    self._show_toast(f"코드 저장 실패: {e}", "error")
+                    return
                 self._show_toast(f"저장 완료: {fname}", "success")
 
         btn_save.clicked.connect(save_code)
-        btn_layout.addWidget(btn_save)
 
-        btn_close = QPushButton("닫기")
+        btn_close = make_button("닫기")
         btn_close.clicked.connect(dialog.reject)
-        btn_layout.addWidget(btn_close)
-
-        layout.addLayout(btn_layout)
+        layout.addLayout(dialog_footer(btn_close, btn_copy, btn_save))
         dialog.exec()
 
     def _show_xpath_template_library(self):
         """XPath 템플릿 라이브러리 다이얼로그."""
         dialog = QDialog(self)
-        dialog.setWindowTitle("📚 XPath 템플릿 라이브러리")
+        dialog.setWindowTitle("XPath 템플릿 라이브러리")
         dialog.resize(920, 620)
 
         layout = QVBoxLayout(dialog)
@@ -125,7 +127,7 @@ class ExplorerGenerationToolsMixin:
         layout.setSpacing(10)
 
         filter_row = QHBoxLayout()
-        filter_row.addWidget(QLabel("카테고리:"))
+        filter_row.addWidget(QLabel("카테고리"))
         combo_category = QComboBox()
         combo_category.addItem("전체", "")
         for category in sorted(
@@ -134,7 +136,7 @@ class ExplorerGenerationToolsMixin:
             combo_category.addItem(category_to_label(category), category)
         filter_row.addWidget(combo_category)
 
-        filter_row.addWidget(QLabel("검색:"))
+        filter_row.addWidget(QLabel("검색"))
         input_keyword = QLineEdit()
         input_keyword.setPlaceholderText("템플릿명, XPath, 설명 검색")
         filter_row.addWidget(input_keyword, 1)
@@ -152,15 +154,12 @@ class ExplorerGenerationToolsMixin:
             table_hh.setSectionResizeMode(2, QHeaderView.ResizeMode.Stretch)
             table_hh.setSectionResizeMode(3, QHeaderView.ResizeMode.Stretch)
             table_hh.setSectionResizeMode(4, QHeaderView.ResizeMode.ResizeToContents)
-        table_vh = table.verticalHeader()
-        if table_vh is not None:
-            table_vh.setVisible(False)
-        table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
+        prepare_table(table)
         table.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
         layout.addWidget(table, 1)
 
         lbl_summary = QLabel("")
-        lbl_summary.setStyleSheet("color: #6c7086;")
+        lbl_summary.setObjectName("info_label")
         layout.addWidget(lbl_summary)
 
         current_rows: List[XPathTemplate] = []
@@ -197,15 +196,18 @@ class ExplorerGenerationToolsMixin:
                 table.setItem(row, 2, xpath_item)
                 table.setItem(row, 3, QTableWidgetItem(template.description))
 
-                btn_apply = QPushButton("적용")
-                btn_apply.setObjectName("success")
-                btn_apply.setCursor(Qt.CursorShape.PointingHandCursor)
+                btn_apply = make_button("적용", role="row_btn")
+                btn_apply.setAccessibleName(f"{template.name} 적용")
                 btn_apply.clicked.connect(
                     lambda _checked=False, t=template: apply_template(t)
                 )
-                table.setCellWidget(row, 4, btn_apply)
+                set_row_button(table, row, 4, btn_apply)
 
-            lbl_summary.setText(f"템플릿 {len(current_rows)}개")
+            lbl_summary.setText(
+                f"템플릿 {len(current_rows)}개"
+                if current_rows
+                else "조건에 맞는 템플릿이 없습니다. 검색어나 카테고리를 바꿔 보세요."
+            )
 
         def on_double_click(row: int, _column: int):
             if 0 <= row < len(current_rows):
@@ -216,10 +218,7 @@ class ExplorerGenerationToolsMixin:
         input_keyword.textChanged.connect(lambda _=None: refresh_table())
         refresh_table()
 
-        btn_row = QHBoxLayout()
-        btn_copy = QPushButton("📋 선택 XPath 복사")
-        btn_copy.setCursor(Qt.CursorShape.PointingHandCursor)
-        btn_row.addWidget(btn_copy)
+        btn_copy = make_button("선택 XPath 복사", "copy")
 
         def copy_selected():
             row = table.currentRow()
@@ -233,11 +232,9 @@ class ExplorerGenerationToolsMixin:
 
         btn_copy.clicked.connect(copy_selected)
 
-        btn_row.addStretch()
-        btn_close = QPushButton("닫기")
+        btn_close = make_button("닫기")
         btn_close.clicked.connect(dialog.reject)
-        btn_row.addWidget(btn_close)
-        layout.addLayout(btn_row)
+        layout.addLayout(dialog_footer(btn_close, left=[btn_copy]))
 
         dialog.exec()
 
@@ -270,7 +267,7 @@ class ExplorerGenerationToolsMixin:
 
         # 다이얼로그 표시
         dialog = QDialog(self)
-        dialog.setWindowTitle("💡 XPath 대안 제안")
+        dialog.setWindowTitle("XPath 대안 제안")
         dialog.resize(700, 500)
 
         layout = QVBoxLayout(dialog)
@@ -287,8 +284,10 @@ class ExplorerGenerationToolsMixin:
             )
 
         lbl_info = QLabel(info_text)
+        # "<a>" 같은 태그 이름이 HTML로 해석되지 않게 한다.
+        lbl_info.setTextFormat(Qt.TextFormat.PlainText)
         lbl_info.setWordWrap(True)
-        lbl_info.setStyleSheet("color: #89b4fa; padding: 5px;")
+        lbl_info.setObjectName("summary")
         layout.addWidget(lbl_info)
 
         # 대안 테이블
@@ -298,13 +297,11 @@ class ExplorerGenerationToolsMixin:
         alt_hh = table.horizontalHeader()
         if alt_hh is not None:
             alt_hh.setSectionResizeMode(2, QHeaderView.ResizeMode.Stretch)
-        table.setColumnWidth(0, 50)
-        table.setColumnWidth(1, 100)
-        table.setColumnWidth(3, 60)
-        alt_vh = table.verticalHeader()
-        if alt_vh is not None:
-            alt_vh.setVisible(False)
-        table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
+            for column in (0, 1, 3):
+                alt_hh.setSectionResizeMode(
+                    column, QHeaderView.ResizeMode.ResizeToContents
+                )
+        prepare_table(table)
 
         for alt in alternatives:
             row = table.rowCount()
@@ -314,11 +311,11 @@ class ExplorerGenerationToolsMixin:
             score_item = QTableWidgetItem(f"{alt.robustness_score:.0f}")
             score_item.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
             if alt.robustness_score >= 80:
-                score_item.setForeground(QColor("#a6e3a1"))
+                score_item.setForeground(tone_color("success"))
             elif alt.robustness_score >= 50:
-                score_item.setForeground(QColor("#fab387"))
+                score_item.setForeground(tone_color("warning"))
             else:
-                score_item.setForeground(QColor("#f38ba8"))
+                score_item.setForeground(tone_color("error"))
             table.setItem(row, 0, score_item)
 
             # 전략
@@ -330,9 +327,8 @@ class ExplorerGenerationToolsMixin:
             table.setItem(row, 2, xpath_item)
 
             # 사용 버튼
-            btn_use = QPushButton("사용")
-            btn_use.setObjectName("success")
-            btn_use.setCursor(Qt.CursorShape.PointingHandCursor)
+            btn_use = make_button("사용", role="row_btn")
+            btn_use.setAccessibleName(f"{alt.strategy} 사용")
             btn_use.clicked.connect(
                 lambda checked, x=alt.xpath: (
                     self.input_xpath.setPlainText(x),
@@ -340,13 +336,13 @@ class ExplorerGenerationToolsMixin:
                     dialog.accept(),
                 )
             )
-            table.setCellWidget(row, 3, btn_use)
+            set_row_button(table, row, 3, btn_use)
 
         layout.addWidget(table)
 
         # 닫기 버튼
-        btn_close = QPushButton("닫기")
+        btn_close = make_button("닫기")
         btn_close.clicked.connect(dialog.reject)
-        layout.addWidget(btn_close)
+        layout.addLayout(dialog_footer(btn_close))
 
         dialog.exec()

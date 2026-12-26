@@ -4,6 +4,7 @@
 
 from typing import Any, Dict, Optional
 
+from xpath_explorer.core.constants import category_to_label
 from xpath_explorer.qt_compat import (
     QInputDialog,
 )
@@ -38,28 +39,20 @@ class BatchRunnerMixin:
             self._show_toast("테스트할 항목이 없습니다.", "warning")
             return
 
-        self._show_toast(f"{len(items_to_test)}개 항목 배치 테스트 시작...", "info")
-
-        self.progress_bar.setVisible(True)
-        self.progress_bar.setValue(0)
-        self.progress_bar.setFormat("테스트 준비 중...")
-        self.btn_open.setEnabled(False)  # 브라우저 버튼 비활성화
+        self._task_cancelled = False
+        self._begin_task(f"항목 {len(items_to_test)}개 테스트 준비 중...")
         self.batch_worker = BatchTestWorker(
             self.browser,
             list(items_to_test),
             playwright=getattr(self, "pw_manager", None),
         )
-        self.batch_worker.progress.connect(self._on_batch_test_progress)
+        self.batch_worker.progress.connect(self._update_task)
         if hasattr(self.batch_worker, "item_validated"):
             self.batch_worker.item_validated.connect(self._on_batch_item_validated)
         else:
             self.batch_worker.item_tested.connect(self._on_batch_item_tested)
         self.batch_worker.completed.connect(self._on_batch_test_completed)
         self.batch_worker.start()
-
-    def _on_batch_test_progress(self, value: int, message: str):
-        self.progress_bar.setValue(value)
-        self.progress_bar.setFormat(f"{message} - ESC로 취소")
 
     def _on_batch_item_tested(self, name: str, success: bool, xpath: str, msg: str):
         self._record_validation_outcome(
@@ -91,9 +84,7 @@ class BatchRunnerMixin:
         )
 
     def _on_batch_test_completed(self, results: list, cancelled: bool):
-        self.progress_bar.setVisible(False)
-        self.progress_bar.setFormat("%p%")
-        self.btn_open.setEnabled(True)
+        self._end_task()
         self.batch_worker = None
         self._refresh_table()
         if cancelled:
@@ -103,10 +94,12 @@ class BatchRunnerMixin:
 
     def _batch_test_dialog(self):
         """카테고리 선택 후 배치 테스트"""
-        categories = ["전체"] + sorted(self.config.get_categories())
+        categories = sorted(self.config.get_categories())
+        labels = ["전체"] + [category_to_label(value) for value in categories]
 
-        category, ok = QInputDialog.getItem(
-            self, "배치 테스트", "테스트할 카테고리 선택:", categories, 0, False
+        label, ok = QInputDialog.getItem(
+            self, "배치 테스트", "테스트할 카테고리:", labels, 0, False
         )
-        if ok and category is not None:
-            self._batch_test(category)
+        if ok and label in labels:
+            index = labels.index(label)
+            self._batch_test(categories[index - 1] if index > 0 else None)

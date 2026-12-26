@@ -18,11 +18,15 @@ from xpath_explorer.qt_compat import (
     QLabel,
     QPlainTextEdit,
     QProgressBar,
-    QPushButton,
-    Qt,
     QTableWidget,
     QTableWidgetItem,
     QVBoxLayout,
+)
+from xpath_explorer.ui.components.helpers import (
+    dialog_footer,
+    make_button,
+    prepare_table,
+    result_item,
 )
 from xpath_explorer.workers.background import (
     BatchScenarioWorker,
@@ -61,7 +65,7 @@ class BatchScenarioMixin:
             return
 
         dialog = QDialog(self)
-        dialog.setWindowTitle("🧪 배치 시나리오 실행기")
+        dialog.setWindowTitle("배치 시나리오 실행기")
         dialog.resize(980, 680)
 
         layout = QVBoxLayout(dialog)
@@ -70,15 +74,16 @@ class BatchScenarioMixin:
         layout.addWidget(QLabel("시나리오 JSON"))
         input_json = QPlainTextEdit()
         input_json.setPlainText(self._default_scenario_json())
-        input_json.setStyleSheet("font-family: 'Consolas', monospace;")
+        input_json.setObjectName("code")
+        input_json.setAccessibleName("시나리오 JSON")
         input_json.setMinimumHeight(220)
         layout.addWidget(input_json)
 
         control_row = QHBoxLayout()
-        btn_load = QPushButton("📂 JSON 불러오기")
-        btn_save = QPushButton("💾 JSON 저장")
-        btn_run = QPushButton("▶ 실행")
-        btn_cancel = QPushButton("⏹ 취소")
+        btn_load = make_button("JSON 불러오기", "folder")
+        btn_save = make_button("JSON 저장", "save")
+        btn_run = make_button("실행", "play", "primary")
+        btn_cancel = make_button("취소", "stop")
         btn_cancel.setEnabled(False)
         control_row.addWidget(btn_load)
         control_row.addWidget(btn_save)
@@ -89,10 +94,12 @@ class BatchScenarioMixin:
 
         progress = QProgressBar()
         progress.setValue(0)
+        progress.setTextVisible(False)
         layout.addWidget(progress)
 
         lbl_summary = QLabel("대기 중")
-        lbl_summary.setStyleSheet("color: #6c7086;")
+        lbl_summary.setObjectName("info_label")
+        lbl_summary.setWordWrap(True)
         layout.addWidget(lbl_summary)
 
         table = QTableWidget()
@@ -123,9 +130,7 @@ class BatchScenarioMixin:
             table_hh.setSectionResizeMode(7, QHeaderView.ResizeMode.ResizeToContents)
             table_hh.setSectionResizeMode(8, QHeaderView.ResizeMode.ResizeToContents)
             table_hh.setSectionResizeMode(9, QHeaderView.ResizeMode.ResizeToContents)
-        table_vh = table.verticalHeader()
-        if table_vh is not None:
-            table_vh.setVisible(False)
+        prepare_table(table)
         layout.addWidget(table, 1)
 
         worker: Optional[BatchScenarioWorker] = None
@@ -145,9 +150,7 @@ class BatchScenarioMixin:
             table.setItem(r, 3, QTableWidgetItem(str(row.get("target", ""))))
 
             success = bool(row.get("success"))
-            status_item = QTableWidgetItem("✅" if success else "❌")
-            status_item.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
-            table.setItem(r, 4, status_item)
+            table.setItem(r, 4, result_item(success))
             table.setItem(r, 5, QTableWidgetItem(str(row.get("msg", ""))))
             table.setItem(r, 6, QTableWidgetItem(str(row.get("duration_ms", 0))))
             table.setItem(r, 7, QTableWidgetItem(str(row.get("attempt", 1))))
@@ -204,7 +207,7 @@ class BatchScenarioMixin:
             toast_type, status_text = self._classify_scenario_result(
                 success_count, total, cancelled
             )
-            summary_text = f"성공 {success_count}/{total} | 성공률 {success_rate:.1f}% | 총 재시도 {total_retries}"
+            summary_text = f"성공 {success_count}/{total} · 성공률 {success_rate:.1f}% · 총 재시도 {total_retries}"
             lbl_summary.setText(f"{scenario_name} {status_text}: {summary_text}")
             self._show_toast(f"시나리오 {status_text}: {summary_text}", toast_type)
             if results:
@@ -241,12 +244,12 @@ class BatchScenarioMixin:
                 )
                 return
 
+            if self._abort_if_driver_busy("시나리오 실행"):
+                return
             table.setRowCount(0)
             progress.setValue(0)
             lbl_summary.setText("시나리오 시작...")
 
-            if self._abort_if_driver_busy("시나리오 실행"):
-                return
             self._stop_live_preview_sync()
             worker = BatchScenarioWorker(
                 self.browser,
@@ -300,6 +303,10 @@ class BatchScenarioMixin:
         btn_cancel.clicked.connect(cancel_run)
         btn_load.clicked.connect(load_json_file)
         btn_save.clicked.connect(save_json_file)
+
+        btn_close = make_button("닫기")
+        btn_close.clicked.connect(dialog.reject)
+        layout.addLayout(dialog_footer(btn_close))
 
         def on_dialog_close():
             if worker is not None and worker.isRunning():

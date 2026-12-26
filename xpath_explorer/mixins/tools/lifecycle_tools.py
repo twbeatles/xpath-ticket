@@ -14,6 +14,13 @@ from xpath_explorer.qt_compat import (
 from xpath_explorer.runtime import logger
 from xpath_explorer.workers.driver_guard import exclusive_driver_worker_running
 
+DRIVER_TASK_LABELS = {
+    "picker_watcher": "요소 선택",
+    "validate_worker": "전체 검증",
+    "batch_worker": "배치 테스트",
+    "scenario_worker": "시나리오",
+}
+
 
 class ExplorerLifecycleToolsMixin:
     def _stop_live_preview_sync(self):
@@ -34,16 +41,16 @@ class ExplorerLifecycleToolsMixin:
         if not busy:
             return False
         self._show_toast(
-            f"{action_label}을(를) 진행할 수 없습니다. 다른 브라우저 작업이 실행 중입니다 ({name}).",
+            f"{action_label}: 지금은 시작할 수 없습니다. "
+            f"{DRIVER_TASK_LABELS.get(name, name)} 작업이 끝난 뒤 다시 시도하세요.",
             "warning",
         )
         return True
 
     def keyPressEvent(self, a0):
-        """키보드 이벤트 처리 - ESC로 배치 테스트 취소"""
+        """키보드 이벤트 처리 - ESC로 진행 중인 작업 취소"""
         if a0.key() == Qt.Key.Key_Escape:
-            if self.batch_worker and self.batch_worker.isRunning():
-                self.batch_worker.cancel()
+            self._cancel_active_task()
         super().keyPressEvent(a0)
 
     def _stop_worker_thread(

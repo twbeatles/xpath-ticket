@@ -6,6 +6,7 @@ from typing import Any, Dict, cast
 
 from PySide6.QtWidgets import QMessageBox
 
+from xpath_explorer.ui.components.helpers import show_result
 from xpath_explorer.workers.background import (
     ValidateWorker,
 )
@@ -16,6 +17,7 @@ class ExplorerBrowserValidationMixin:
         """XPath 단일 테스트"""
         xpath = self.input_xpath.toPlainText().strip()
         if not xpath:
+            self._notify_xpath_required()
             return
 
         engine_browser, engine_name = self._active_validation_browser()
@@ -36,7 +38,7 @@ class ExplorerBrowserValidationMixin:
             error_msg = str(
                 getattr(self.browser, "last_error", "") or "대상 창을 찾을 수 없습니다."
             )
-            self.txt_result.setPlainText(f"❌ 실패\n{error_msg}")
+            show_result(self.txt_result, f"검증 실패\n{error_msg}", "error")
             self._show_toast(error_msg, "error")
             return
 
@@ -58,15 +60,15 @@ class ExplorerBrowserValidationMixin:
             self._record_validation_outcome(name, xpath, success, result)
 
             if success:
-                msg = f"✅ 발견! (개수: {result.get('count', 1)})"
+                msg = f"검증 성공: 요소 {result.get('count', 1)}개"
                 detail = (
                     f"태그: {result.get('tag')}\n"
                     f"텍스트: {result.get('text')}\n"
                     f"창: {result.get('window_title') or result.get('window_handle') or '-'}\n"
                     f"프레임: {result.get('frame_path')}"
                 )
-                self.txt_result.setPlainText(msg + "\n" + detail)
-                self._show_toast("요소를 찾았습니다!", "success")
+                show_result(self.txt_result, msg + "\n" + detail, "success")
+                self._show_toast("요소를 찾았습니다.", "success")
 
                 # 하이라이트
                 self._highlight_on_browser(
@@ -78,7 +80,7 @@ class ExplorerBrowserValidationMixin:
                     or getattr(engine_browser, "last_error", "")
                     or "요소를 찾을 수 없습니다."
                 )
-                self.txt_result.setPlainText(f"❌ 실패\n{error_msg}")
+                show_result(self.txt_result, f"검증 실패\n{error_msg}", "error")
                 self._show_toast(error_msg, "error")
             self._refresh_table()
         finally:
@@ -92,10 +94,16 @@ class ExplorerBrowserValidationMixin:
             except Exception:
                 pass
 
+    def _notify_xpath_required(self):
+        self._show_toast("XPath를 먼저 입력하세요.", "warning")
+        self.right_tabs.setCurrentIndex(0)
+        self.input_xpath.setFocus()
+
     def _highlight_xpath(self):
         """현재 XPath 하이라이트"""
         xpath = self.input_xpath.toPlainText().strip()
         if not xpath:
+            self._notify_xpath_required()
             return
         engine_browser, engine_name = self._active_validation_browser()
         if (
@@ -153,7 +161,7 @@ class ExplorerBrowserValidationMixin:
             error_msg = str(
                 getattr(self.browser, "last_error", "") or "대상 창을 찾을 수 없습니다."
             )
-            self.txt_result.setPlainText(f"❌ 클릭 실패\n{error_msg}")
+            show_result(self.txt_result, f"클릭 실패\n{error_msg}", "error")
             self._show_toast(error_msg, "error")
             return
         if not self._confirm_click_test():
@@ -178,7 +186,7 @@ class ExplorerBrowserValidationMixin:
             except Exception:
                 pass
         if ok:
-            self.txt_result.setPlainText(f"🖱️ 클릭 성공\n{xpath}")
+            show_result(self.txt_result, f"클릭 성공\n{xpath}", "success")
             self._show_toast("요소를 클릭했습니다.", "success")
             if engine_name != "playwright":
                 try:
@@ -187,7 +195,7 @@ class ExplorerBrowserValidationMixin:
                     pass
         else:
             last_error = str(getattr(engine_browser, "last_error", "") or "클릭 실패")
-            self.txt_result.setPlainText(f"❌ 클릭 실패\n{last_error}")
+            show_result(self.txt_result, f"클릭 실패\n{last_error}", "error")
             self._show_toast(last_error, "error")
 
     def _validate_all(self):
@@ -199,14 +207,14 @@ class ExplorerBrowserValidationMixin:
         if not self.browser.is_alive() and not (
             getattr(self, "pw_manager", None) is not None and self.pw_manager.is_alive()
         ):
-            self._show_toast("브라우저 연결 필요", "error")
+            self._show_toast("브라우저를 먼저 연결해주세요.", "warning")
             return
         if self._abort_if_driver_busy("전체 검증"):
             return
         self._stop_live_preview_sync()
 
-        self.progress_bar.setVisible(True)
-        self.progress_bar.setValue(0)
+        self._task_cancelled = False
+        self._begin_task(f"항목 {len(self.config.items)}개 검증 준비 중...")
 
         # 현재 열린 모든 윈도우 핸들 수집 (워커에 전달용)
         windows = []
@@ -220,9 +228,7 @@ class ExplorerBrowserValidationMixin:
             playwright=getattr(self, "pw_manager", None),
         )
         self.validate_worker = worker
-        worker.progress.connect(
-            lambda v, m: (self.progress_bar.setValue(v), self.lbl_status.setText(m))
-        )
+        worker.progress.connect(self._update_task)
         worker.validated.connect(self._on_validated)
         worker.finished.connect(self._on_validate_finished)
         worker.start()
@@ -287,6 +293,21 @@ class ExplorerBrowserValidationMixin:
                 self.table_model.notify_item_changed(name)
             return
 
+        # Playwright 엔진 항목은 Selenium 스냅샷 경로를 타지 않는다.
+        # Selenium 단독 종료 상태에서도 검증 성공 표시·통계는 유지된다.
+        # is_alive가 없는 테스트 더블은 기존 동작대로 살아 있다고 본다.
+        selenium_alive = True
+        is_alive = getattr(self.browser, "is_alive", None)
+        if callable(is_alive):
+            try:
+                selenium_alive = bool(is_alive())
+            except Exception:
+                selenium_alive = False
+        if str(getattr(item, "source_engine", "") or "").lower() == "playwright" or not selenium_alive:
+            if self.table_model is not None:
+                self.table_model.notify_item_changed(name)
+            return
+
         has_snapshot = False
         if self.diff_analyzer and hasattr(self.diff_analyzer, "has_snapshot"):
             has_snapshot = bool(self.diff_analyzer.has_snapshot(name))
@@ -342,10 +363,15 @@ class ExplorerBrowserValidationMixin:
 
     def _on_validate_finished(self, found, total):
         """검증 완료"""
-        self.progress_bar.setVisible(False)
+        self._end_task()
         self._refresh_table()
-        self._show_toast(
-            f"검증 완료: {found}/{total} 성공",
-            "success" if found == total else "warning",
-        )
+        if getattr(self, "_task_cancelled", False):
+            self._show_toast(
+                f"검증을 취소했습니다. 취소 전까지 {found}개 성공", "warning"
+            )
+        else:
+            self._show_toast(
+                f"검증 완료: {found}/{total} 성공",
+                "success" if found == total else "warning",
+            )
         self.validate_worker = None

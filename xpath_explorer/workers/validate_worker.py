@@ -42,7 +42,16 @@ class ValidateWorker(QThread):
         self._stop_event.set()
 
     def run(self):
-        if not self.browser.is_alive():
+        try:
+            selenium_alive = bool(self.browser.is_alive())
+        except Exception:
+            selenium_alive = False
+        try:
+            is_alive = getattr(self.playwright, "is_alive", None)
+            playwright_alive = bool(is_alive()) if callable(is_alive) else False
+        except Exception:
+            playwright_alive = False
+        if not selenium_alive and not playwright_alive:
             self.finished.emit(0, len(self.items))
             return
 

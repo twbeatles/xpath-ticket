@@ -5,9 +5,10 @@
 from xpath_explorer.core.config import SiteConfig
 from xpath_explorer.core.constants import SITE_PRESETS
 from xpath_explorer.qt_compat import (
-    QApplication,
     QMessageBox,
 )
+from xpath_explorer.ui.theme import tokens
+from xpath_explorer.ui.theme.style_sheet import build_style, clamp_font_px
 
 
 class ExplorerDataSettingsMixin:
@@ -16,13 +17,15 @@ class ExplorerDataSettingsMixin:
         if preset_name == self.config.name:
             return
 
+        had_unsaved = self._is_config_dirty()
         if not self._confirm_discard_unsaved("프리셋 불러오기"):
             self.combo_preset.blockSignals(True)
             self.combo_preset.setCurrentText(self.config.name)
             self.combo_preset.blockSignals(False)
             return
 
-        if len(self.config.items) > 0:
+        # 방금 저장 여부를 물었다면 같은 내용을 다시 묻지 않는다.
+        if len(self.config.items) > 0 and not had_unsaved:
             reply = QMessageBox.question(
                 self,
                 "확인",
@@ -37,7 +40,8 @@ class ExplorerDataSettingsMixin:
                 return
 
         self.config = SiteConfig.from_preset(preset_name)
-        self._editing_original_name = ""
+        getattr(self, "_clear_editor_drafts", lambda: None)()
+        self._clear_editor()
 
         if self.config.login_url:
             self.input_url.setText(self.config.login_url)
@@ -58,17 +62,16 @@ class ExplorerDataSettingsMixin:
         self._apply_font_size(self._font_size - 1)
 
     def _reset_font(self):
-        self._apply_font_size(14)
+        self._apply_font_size(tokens.DEFAULT_FONT_PX)
 
     def _apply_font_size(self, size, notify: bool = True):
-        self._font_size = max(8, min(size, 24))
-        font = self.font()
-        font.setPointSize(self._font_size)
-        app = QApplication.instance()
-        if isinstance(app, QApplication):
-            app.setFont(font)
+        self._font_size = clamp_font_px(size)
+        self.setStyleSheet(build_style(self._font_size))
+        self._fit_table_to_font()
+        self._fit_editor_to_font()
+        self.lbl_font_size.setText(f"글꼴 {self._font_size}")
         if notify:
-            self._show_toast(f"폰트 크기: {self._font_size}", "info", 1000)
+            self._show_toast(f"글꼴 크기: {self._font_size}", "info", 1000)
 
     def _load_settings(self):
         """설정 로드"""
@@ -105,14 +108,3 @@ class ExplorerDataSettingsMixin:
         if hasattr(self, "right_tabs") and self.right_tabs is not None:
             if 0 <= right_tab_index < self.right_tabs.count():
                 self.right_tabs.setCurrentIndex(right_tab_index)
-
-        expanded_raw = self.settings.value("ui/url_panel_expanded", True)
-        if isinstance(expanded_raw, str):
-            expanded = expanded_raw.strip().lower() not in ("0", "false", "no", "off")
-        else:
-            expanded = bool(expanded_raw)
-        if hasattr(self, "url_collapsible") and self.url_collapsible is not None:
-            current_expanded = bool(getattr(self.url_collapsible, "_expanded", True))
-            if current_expanded != expanded:
-                self.url_collapsible.toggle_button.setChecked(expanded)
-                self.url_collapsible.toggle(expanded)
